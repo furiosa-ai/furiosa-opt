@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -183,32 +183,68 @@ It is the Commit Sequencer: a <a href="../mapping-tensors/tensor-semantics.html#
 <h2 id="interface"><a class="header" href="#interface">Interface</a></h2>
 <p>A <code>TuTensor</code> carries <code>Chip</code>, <code>Cluster</code>, <code>Slice</code>, <code>Time</code>, and <code>Packet</code> dimensions at the end of the Tensor Unit pipeline.
 Its <code>Time</code> reflects the temporal unrolling of the computation, and <code>Packet</code> is the element layout in the output stream.</p>
-<p><code>.commit()</code> writes the stream to a <code>DmTensor</code> in DM.</p>
-<pre><code class="language-rust ignore">impl&lt;'l, const T: Tu, P: CanApplyCommit, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend&gt;
-    TuTensor&lt;'l, T, P, D, Chip, Cluster, Slice, Time, Packet, B&gt;
+<p><code>.commit()</code> writes the stream to a new <code>DmTensor</code> in DM, and <code>.commit_view(destination)</code> writes it to an existing mutable DM view.</p>
+<pre><code class="language-rust ignore">// `D: MaterializableScalar`: a commit writes values data memory can hold.
+impl&lt;
+    'l,
+    const T: Tu,
+    P: CanApplyCommit,
+    D: MaterializableScalar,
+    Chip: M,
+    Cluster: M,
+    Slice: M,
+    Time: M,
+    Packet: M,
+    B: Backend,
+&gt; TuTensor&lt;'l, T, P, D, Chip, Cluster, Slice, Time, Packet, B&gt;
 {
     /// Commits to data memory.
     #[primitive(TuTensor::commit)]
     pub fn commit&lt;Element: M&gt;(self) -&gt; DmTensor&lt;D, Chip, Cluster, Slice, Element, B&gt; {
-        verify_commit::&lt;D, Time, Packet, Element&gt;();
-        DmTensor::from_parts(self.inner.transpose(false))
+        let mut output = DmTensor::from_parts(Tensor::zeroed());
+        self.commit_view(output.view_mut());
+        output
     }
 
-    /// Commits to a mutable tensor view in data memory.
+    /// Commits to a mutable DM view, skipping its `Bottom` slices.
+    /// Panics when a slice would move or an undefined stream slice would reach a defined one.
     #[primitive(TuTensor::commit_view)]
     pub fn commit_view&lt;DstSlice: M, Element: M&gt;(
         self,
         mut dst: DmTensorViewMut&lt;'l, D, Chip, Cluster, DstSlice, Element, B&gt;,
     ) {
         constraints::assert_slice_preserved::&lt;Slice, DstSlice&gt;();
-        verify_commit::&lt;D, Time, Packet, Element&gt;();
-        dst.inner.transpose(self.inner.view(), false);
+        verify_commit_view_layout(
+            CommitSliceInput {
+                stream: Slice::to_value(),
+                destination: DstSlice::to_value(),
+                packets: StreamPackets::Fixed,
+            },
+            CommitInput {
+                in_time: Time::to_value(),
+                in_packet: Packet::to_value(),
+                element: Element::to_value(),
+                element_bits: D::BITS,
+            },
+        );
+        // A commit writes each slice in place, so the stream's slice `p` is read as the
+        // destination's slice `p`; the stream may hold axes the destination's `Slice` narrows away.
+        // SAFETY: the relabel keeps every slice at its position, and `verify_commit_view_layout` has
+        // checked that both name the same coordinates wherever the destination holds a value.
+        let in_place = unsafe {
+            self.inner
+                .reshape::&lt;m![{ Chip }, { Cluster }, { DstSlice }, { Time }, { Packet }]&gt;()
+        };
+        dst.inner.transpose(in_place.view(), false);
+        self.tag_write.apply();
     }
 }</code></pre>
 <p><code>.commit()</code> preserves the <code>Chip</code>, <code>Cluster</code>, and <code>Slice</code> dimensions unchanged, because each slice independently writes to its own DM partition.
 The output <code>Element</code> mapping replaces <code>Time</code> and <code>Packet</code>, defining how the stream is laid out in DM.
 <code>Element</code> configures both the Commit Sequencer and the <a href="../computing-tensors/commit-adapter.html">Commit Adapter</a>, and can reorder <code>Time</code> axes relative to the input stream, performing a transpose during the commit.
 For performance implications of the <code>Element</code> mapping, see <a href="#optimizations">Optimizations</a>.</p>
+<p>A <a href="../computing-tensors/vector-engine/filter.html#select-by-tag">tag-filtered stream</a> carries only a runtime prefix of its <code>Time</code> packets in each slice.
+It has no <code>.commit()</code>, and <code>.commit_view()</code> writes only the packets that arrive, preserving every destination value they do not reach.</p>
 <p>The following example commits a cast accumulation result to DM as <code>bf16</code>.
 The output <code>DmTensor</code> stores 16 time steps × 8 <code>bf16</code> elements across 256 slices.
 Here <code>D = bf16</code> and <code>Element = m![M, N # 16]</code>.</p>
@@ -220,12 +256,12 @@ Here <code>D = bf16</code> and <code>Element = m![M, N # 16]</code>.</p>
 fn cast_commit&lt;'l, const T: Tu&gt;(
     input: ContractTensor&lt;'l, T, f32, m![1], m![1 # 2], m![P], m![M], m![N]&gt;,
 ) -&gt; DmTensor&lt;bf16, m![1], m![1 # 2], m![P], m![M, N # 16]&gt; {
-    // Cast f32 to bf16 (Cast Engine), then commit to DM (Commit Engine).
+    // Cast f32 to bf16 (Vector Engine cast), then commit to DM (Commit Engine).
     // Input: M = 16 time steps, N = 8 f32 elements per packet (32 bytes).
     // After cast: N = 8 bf16 elements padded to 16 (32 bytes).
     // After trim: N # 16 trimmed into N = 8.
     // The sequencer writes across P = 256 slices.
-    input.cast::&lt;bf16, m![N # 16]&gt;().commit_trim::&lt;m![N]&gt;().commit()
+    input.vector_init().vector_cast::&lt;bf16, m![N # 16]&gt;().vector_final().commit_trim::&lt;m![N]&gt;().commit()
 }
 <span class="boring">
 </span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
@@ -236,6 +272,103 @@ fn cast_commit&lt;'l, const T: Tu&gt;(
 </span><span class="boring">
 </span><span class="boring">Ok(())
 </span><span class="boring">}</span></code></pre>
+<h3 id="writing-a-tag-filtered-stream"><a class="header" href="#writing-a-tag-filtered-stream">Writing a tag-filtered stream</a></h3>
+<p>Choose the existing destination values before committing a tag-filtered stream.
+For example, initialize the destination with zero when every unwritten position must remain zero:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, T2 = 2, P = 8];
+
+fn write_with_zero_tail&lt;'l&gt;(
+    stream: VectorFinalTensor&lt;'l, { Tu::Main }, i32,
+        m![1], m![1], m![S], m![T2], m![P], CurrentBackend, TagFiltered&gt;,
+    destination: &amp;mut DmTensor&lt;i32, m![1], m![1], m![S], m![T2, P]&gt;,
+    sub: &amp;mut TuContext&lt;{ Tu::Sub }&gt;,
+) {
+    destination.memset(0, sub);
+    stream.commit_trim::&lt;m![P]&gt;().commit_view(destination.view_mut());
+}
+<span class="boring">}</span></code></pre>
+<p>Alternatively, use a view of a tensor containing the previous values to preserve them.
+The commit does not initialize the destination.
+The Filter page defines the <a href="../computing-tensors/vector-engine/filter.html#select-by-tag">emitted packet count</a> and <a href="../computing-tensors/vector-engine/filter.html#input-and-capacity-constraints">which survivors a slice keeps</a>.</p>
+<h2 id="slice-placement"><a class="header" href="#slice-placement">Slice placement</a></h2>
+<p>A commit writes each stream slice to the same slice of the destination.
+<code>commit_view(destination)</code> therefore writes all slices or only part of them, and never moves data between slices.</p>
+<p>Use <code>slice_tile()</code> on a mutable destination view to write only the slices inside the tile and preserve the others.
+The following function writes the slices with <code>B &lt; 4</code> and preserves those with <code>B &gt;= 4</code>:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![A = 8, B = 8, P = 8];
+
+fn copy_first_half&lt;'l&gt;(
+    device: &amp;'l mut Device,
+    source: DmTensorView&lt;'l, i32, m![1], m![1], m![A, B], m![P]&gt;,
+    destination: DmTensorViewMut&lt;'l, i32, m![1], m![1], m![A, B], m![P]&gt;,
+) {
+    let destination = destination.slice_tile::&lt;m![B / 4], 1, m![A, B % 4 #{!} 8]&gt;(0);
+    device.main.begin(source).fetch::&lt;m![1], m![P]&gt;().collect::&lt;m![1], m![P]&gt;()
+        .commit_trim::&lt;m![P]&gt;().commit_view(destination);
+}
+<span class="boring">}</span></code></pre>
+<p>The stream from <code>source</code> holds a value in all 64 slices, while the mutable tile marks the destination slices with <code>B &gt;= 4</code> as <code>#{!}</code> padding.
+The commit drops the stream values that land on <code>#{!}</code> padding, so the destination may hold fewer valid slices than the stream.
+The compiler derives a slice bitmap from that padding, one bit per slice, and the commit skips the slices whose bit is off.
+Destination <code>#</code> padding is written with don’t-care values; only <code>#{!}</code> padding is skipped.</p>
+<p>For a stream <code>Slice</code> placement <code>m![A, B, C]</code> with <code>C = 8</code>, the following destination forms are supported:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Destination <code>Slice</code></th><th>Slices the commit writes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>m![A, B, C]</code></td><td>All</td></tr>
+<tr><td><code>m![A, B, C = 4 #{!} 8]</code></td><td><code>C &lt; 4</code></td></tr>
+<tr><td><code>m![A, B, 1 #{!} 8]</code></td><td><code>C = 0</code></td></tr>
+<tr><td><code>m![A, B, 1 # 8]</code></td><td>All, and the slices with <code>C &gt; 0</code> hold don’t-care values</td></tr>
+</tbody>
+</table>
+</div>
+<p>At every non-padding destination slice, the stream and destination <code>Slice</code> placements must produce the same <code>Index</code>, the logical coordinates of that slice.
+Coordinates are compared per axis; an axis absent from a placement has coordinate 0.</p>
+<p>Reordering <code>Slice</code> axes is rejected, as in this call:</p>
+<pre><code class="language-rust ignore">axes![A = 8, B = 8, P = 8];
+fn moved_slices&lt;'l&gt;(
+    stream: CommitTrimTensor&lt;'l, { Tu::Main }, i32,
+        m![1], m![1], m![A, B], m![1], m![P]&gt;,
+    destination: DmTensorViewMut&lt;'l, i32, m![1], m![1], m![B, A], m![P]&gt;,
+) {
+    stream.commit_view(destination); // Rejected: the Slice placements disagree at slice 1.
+}</code></pre>
+<p>With <code>A = 8</code> and <code>B = 8</code>, slice 1 has coordinates <code>A = 0, B = 1</code> in the stream but <code>A = 1, B = 0</code> in the destination.</p>
+<p>Destination <code>#{0}</code> padding promises zero, so only stream <code>#{0}</code> padding may reach it.
+A stream slice that holds a value is rejected there; pad the destination with <code>#</code> or <code>#{!}</code> instead.</p>
+<p>Stream <code>#</code> and <code>#{!}</code> padding has no defined value, so the corresponding destination slice must also use <code>#</code> or <code>#{!}</code> padding.
+A tag-filtered stream’s padding slice must go to <code>#{!}</code> padding, since its undefined values decide how many packets it emits.
+A stream from a tiled source therefore cannot be written to an untiled destination:</p>
+<pre><code class="language-rust ignore">axes![A = 8, B = 8, P = 8];
+fn untiled_destination&lt;'l&gt;(
+    stream: CommitTrimTensor&lt;'l, { Tu::Main }, i32,
+        m![1], m![1], m![A, B % 4 # 8], m![1], m![P]&gt;,
+    destination: DmTensorViewMut&lt;'l, i32, m![1], m![1], m![A, B], m![P]&gt;,
+) {
+    stream.commit_view(destination); // Rejected: the slices with B &gt;= 4 hold no value.
+}</code></pre>
+<p><code>slice_tile()</code> currently supports only the constant start index <code>0</code>.
+A start index moves the window along the tiled axis: <code>m![A = 2 #{!} 8]</code> at start index 1 writes the slices with <code>1 &lt;= A &lt; 3</code>.
+A nonzero or runtime start index is not implemented yet.
+Until then the compiler reports it as unsupported, and the CPU backend panics on a nonzero one.</p>
+<pre><code class="language-rust ignore">axes![A = 8, B = 8, P = 8];
+fn windows&lt;'l&gt;(source: DmTensorView&lt;'l, i32, m![1], m![1], m![A, B], m![P]&gt;, start: usize) {
+    source.slice_tile::&lt;m![B / 4], 1, m![A, B % 4 # 8]&gt;(1);     // Unsupported: nonzero start index.
+    source.slice_tile::&lt;m![B / 4], 1, m![A, B % 4 # 8]&gt;(start); // Unsupported: runtime start index.
+}</code></pre>
 <h2 id="constraints"><a class="header" href="#constraints">Constraints</a></h2>
 <ul>
 <li><strong>Hardware dimensions</strong>: <code>Chip::SIZE</code>, <code>Cluster::SIZE</code>, and <code>Slice::SIZE</code> must match the hardware configuration (see <a href="../mapping-tensors/spatial-temporal-dimensions.html#constraints">Spatial and Temporal Dimensions</a>).</li>
@@ -249,7 +382,8 @@ The <a href="../computing-tensors/commit-adapter.html">Commit Adapter</a> suppli
 In the <a href="../computing-tensors/index.html#execution-context">sub-context</a>, <code>D[write_size]</code> is fixed at 8 bytes.
 The total cycle count is <code>Time::SIZE * (valid_size / write_size)</code>.
 The division is always exact: in the main-context, <code>valid_size == write_size</code>, so each packet commits in a single cycle.
-In the sub-context, <code>write_size</code> is fixed at 8 bytes and <code>valid_size</code> is one of 8, 16, 24, or 32 bytes (from the trimming constraint), so <code>valid_size / write_size</code> is always 1, 2, 3, or 4.</p>
+In the sub-context, <code>write_size</code> is fixed at 8 bytes and <code>valid_size</code> is one of 8, 16, 24, or 32 bytes (from the trimming constraint), so <code>valid_size / write_size</code> is always 1, 2, 3, or 4.
+A tag-filtered slice performs these writes only for the packets it emitted.</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(adt_const_params)]
 </span><span class="boring">extern crate furiosa_opt_std;
 </span><span class="boring">use furiosa_opt_std::prelude::*;
@@ -262,7 +396,7 @@ In the sub-context, <code>write_size</code> is fixed at 8 bytes and <code>valid_
 // ] : 8
 // access_size = 64; valid_size = 8; write_size = gcd(64, 8) = 8; writes per packet = 1
 fn no_transpose&lt;'l, const T: Tu&gt;(
-    input: CastTensor&lt;'l, T, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![L]&gt;,
+    input: VectorFinalTensor&lt;'l, T, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![L]&gt;,
 ) -&gt; DmTensor&lt;i8, m![1], m![1 # 2], m![1 # 256], m![M, K, L]&gt; {
     input.commit_trim::&lt;m![L]&gt;().commit()
 }
@@ -286,7 +420,7 @@ fn transpose&lt;'l, const T: Tu&gt;(
 // ] : 16
 // access_size = 8; valid_size = 8 (trimmed from 16); write_size = gcd(8, 8) = 8; writes per packet = 1
 fn transpose_with_trimming&lt;'l, const T: Tu&gt;(
-    input: CastTensor&lt;'l, T, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![N # 32]&gt;,
+    input: VectorFinalTensor&lt;'l, T, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![N # 32]&gt;,
 ) -&gt; DmTensor&lt;i8, m![1], m![1 # 2], m![1 # 256], m![K, M, N]&gt; {
     input.commit_trim::&lt;m![N]&gt;().commit()
 }
@@ -294,11 +428,11 @@ fn transpose_with_trimming&lt;'l, const T: Tu&gt;(
 <span class="boring">
 </span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">let a: CastTensor&lt;'_, _, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![L]&gt; = CastTensor::new(&amp;mut device.main, Tensor::zero());
+</span><span class="boring">let a: VectorFinalTensor&lt;'_, _, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![L]&gt; = VectorFinalTensor::new(&amp;mut device.main, Tensor::zero());
 </span><span class="boring">let _o = no_transpose(a);
 </span><span class="boring">let b: ContractTensor&lt;'_, _, f32, m![1], m![1 # 2], m![1 # 256], m![M, K], m![W]&gt; = ContractTensor::new(&amp;mut device.main, Tensor::zero());
 </span><span class="boring">let _o = transpose(b);
-</span><span class="boring">let c: CastTensor&lt;'_, _, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![N # 32]&gt; = CastTensor::new(&amp;mut device.main, Tensor::zero());
+</span><span class="boring">let c: VectorFinalTensor&lt;'_, _, i8, m![1], m![1 # 2], m![1 # 256], m![M, K], m![N # 32]&gt; = VectorFinalTensor::new(&amp;mut device.main, Tensor::zero());
 </span><span class="boring">let _o = transpose_with_trimming(c);
 </span><span class="boring">
 </span><span class="boring">Ok(())

@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,7 +179,8 @@
                         <h1 id="commit-adapter"><a class="header" href="#commit-adapter">Commit Adapter</a></h1>
 <p>The Commit Adapter applies element-wise transformations to the packet stream before the <a href="../moving-tensors/commit-engine.html">Commit Engine</a> writes it to DM.
 It mirrors the <a href="./fetch-adapter.html">Fetch Adapter</a> on the output side of the Tensor Unit.</p>
-<p>The adapter’s stages chain as dedicated <code>.commit_xxx(...)</code> methods on the upstream tensor, and the chain always ends in <code>.commit(...)</code> for the actual DM write.
+<p>The adapter’s stages chain as dedicated <code>.commit_xxx(...)</code> methods on the upstream tensor, ending in <code>.commit(...)</code> or <code>.commit_view(...)</code> for the actual DM write.
+A <a href="./vector-engine/filter.html#supported-output-paths">tag-filtered stream</a> uses <code>.commit_view(...)</code> so unwritten destination values are preserved.
 <a href="#trimming">Trimming</a> is the mandatory first stage: <code>.commit()</code> / <code>.commit_view()</code> are reachable only after <code>.commit_trim(...)</code>, so every commit is trimmed first (it is how flit padding is dropped).
 After trimming, type casting is optional and available only in the main context.
 Generate Mode is a separate sub-context path used internally by <code>memset</code> for immediate fills; it does not chain off a <code>TuTensor</code>.</p>
@@ -222,7 +223,8 @@ impl&lt;
     Time: M,
     Packet: M,
     B: Backend,
-&gt; TuTensor&lt;'l, T, P, D, Chip, Cluster, Slice, Time, Packet, B&gt;
+    E: TimeExtent,
+&gt; TuTensor&lt;'l, T, P, D, Chip, Cluster, Slice, Time, Packet, B, E&gt;
 {
     /// Runs the Commit Adapter's trimming stage.
     ///
@@ -231,10 +233,19 @@ impl&lt;
     /// promises; the compiler derives the trim count from the input and
     /// output mappings.
     #[primitive(TuTensor::commit_trim)]
-    pub fn commit_trim&lt;OutPacket: M&gt;(self) -&gt; CommitTrimTensor&lt;'l, T, D, Chip, Cluster, Slice, Time, OutPacket, B&gt; {
-        verify_commit_trim::&lt;D, Packet, OutPacket&gt;();
+    pub fn commit_trim&lt;OutPacket: M&gt;(self) -&gt; CommitTrimTensor&lt;'l, T, D, Chip, Cluster, Slice, Time, OutPacket, B, E&gt; {
+        verify_commit_trim(CommitTrimInput {
+            in_packet: Packet::to_value(),
+            out_packet: OutPacket::to_value(),
+            element_bits: D::BITS,
+        });
         // `transpose(false)` is type-system filler; real trim lowering lands with the backend wiring.
-        CommitTrimTensor::new(self.device, self.inner.transpose(false))
+        CommitTrimTensor::new(
+            self.device,
+            self.inner.transpose(false),
+            self.time_extent,
+            self.tag_write,
+        )
     }
 }</code></pre>
 <p><code>.commit_trim::&lt;OutPacket&gt;()</code> declares the post-trim packet, and the chained <code>.commit(...)</code> then performs the DM write on the trimmed stream.
@@ -245,7 +256,7 @@ The two are fully separate.</p>
 </span>axes![M = 4, K = 2, W = 8, N = 16, J = 64];
 
 fn commit_trim_i8_padding&lt;'l, const T: Tu&gt;(
-    input: CastTensor&lt;'l, T, i8, m![1], m![1], m![1], m![M, K], m![W # 32]&gt;,
+    input: VectorFinalTensor&lt;'l, T, i8, m![1], m![1], m![1], m![M, K], m![W # 32]&gt;,
 ) -&gt; CommitTrimTensor&lt;'l, T, i8, m![1], m![1], m![1], m![M, K], m![W]&gt; {
     // 8 valid i8 out of 32 padded; OutPacket drops the `# 32` padding.
     input.commit_trim::&lt;m![W]&gt;()
@@ -259,14 +270,14 @@ fn commit_trim_f32_non_padding&lt;'l, const T: Tu&gt;(
 }
 
 fn commit_trim_bf16_with_transpose&lt;'l, const T: Tu&gt;(
-    input: CastTensor&lt;'l, T, bf16, m![1], m![1], m![1], m![M, K], m![N]&gt;,
+    input: VectorFinalTensor&lt;'l, T, bf16, m![1], m![1], m![1], m![M, K], m![N]&gt;,
 ) -&gt; CommitTrimTensor&lt;'l, T, bf16, m![1], m![1], m![1], m![M, K], m![N = 8]&gt; {
     // 8 valid bf16 out of 16; OutPacket resizes `N` to 8.
     input.commit_trim::&lt;m![N = 8]&gt;()
 }
 
 fn commit_trim_i4_no_trim&lt;'l, const T: Tu&gt;(
-    input: CastTensor&lt;'l, T, i4, m![1], m![1], m![1], m![M, K], m![J]&gt;,
+    input: VectorFinalTensor&lt;'l, T, i4, m![1], m![1], m![1], m![M, K], m![J]&gt;,
 ) -&gt; CommitTrimTensor&lt;'l, T, i4, m![1], m![1], m![1], m![M, K], m![J]&gt; {
     // No trimming; `OutPacket == Packet`.
     input.commit_trim::&lt;m![J]&gt;()
@@ -274,47 +285,44 @@ fn commit_trim_i4_no_trim&lt;'l, const T: Tu&gt;(
 <span class="boring">
 </span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">let a: CastTensor&lt;'_, _, i8, m![1], m![1], m![1], m![M, K], m![W # 32]&gt; = CastTensor::new(&amp;mut device.main, Tensor::zero());
+</span><span class="boring">let a: VectorFinalTensor&lt;'_, _, i8, m![1], m![1], m![1], m![M, K], m![W # 32]&gt; = VectorFinalTensor::new(&amp;mut device.main, Tensor::zero());
 </span><span class="boring">let _o = commit_trim_i8_padding(a);
 </span><span class="boring">let b: ContractTensor&lt;'_, _, f32, m![1], m![1], m![1], m![M, K], m![W]&gt; = ContractTensor::new(&amp;mut device.main, Tensor::zero());
 </span><span class="boring">let _o = commit_trim_f32_non_padding(b);
-</span><span class="boring">let c: CastTensor&lt;'_, _, bf16, m![1], m![1], m![1], m![M, K], m![N]&gt; = CastTensor::new(&amp;mut device.main, Tensor::zero());
+</span><span class="boring">let c: VectorFinalTensor&lt;'_, _, bf16, m![1], m![1], m![1], m![M, K], m![N]&gt; = VectorFinalTensor::new(&amp;mut device.main, Tensor::zero());
 </span><span class="boring">let _o = commit_trim_bf16_with_transpose(c);
-</span><span class="boring">let d: CastTensor&lt;'_, _, i4, m![1], m![1], m![1], m![M, K], m![J]&gt; = CastTensor::new(&amp;mut device.main, Tensor::zero());
+</span><span class="boring">let d: VectorFinalTensor&lt;'_, _, i4, m![1], m![1], m![1], m![M, K], m![J]&gt; = VectorFinalTensor::new(&amp;mut device.main, Tensor::zero());
 </span><span class="boring">let _o = commit_trim_i4_no_trim(d);
 </span><span class="boring">
 </span><span class="boring">Ok(())
 </span><span class="boring">}</span></code></pre>
 <h2 id="type-casting"><a class="header" href="#type-casting">Type Casting</a></h2>
-<p>Type casting converts <code>f32</code> data to <code>bf16</code> format on the commit path, optionally fusing a ReLU activation into the same pass.
-The <a href="./cast-engine.html">Cast Engine</a> handles most type conversions in the Tensor Unit pipeline.
-Commit Adapter type casting exists for one specific case, running main-context contraction in parallel with sub-context Vector Engine work.
-The Cast Engine sits on top of the Vector Engine and so occupies it during a conversion.
-If the main-context performed its <code>f32</code> → <code>bf16</code> conversion through the Cast Engine, the Vector Engine would be busy and the sub-context could not run in parallel.
-Routing the conversion through the Commit Adapter instead leaves the Vector Engine free for the sub-context.
-Sub-context itself does not support type casting (consistent with the support matrix above).</p>
-<p><code>commit_cast</code> and <code>commit_cast_relu</code> are separate methods because they are separate hardware conversions, not one conversion with a mode: ReLU has no standalone stage to select at run time, and exists only fused with the narrowing cast.</p>
-<pre><code class="language-rust ignore">impl&lt;'l, P: CanApplyCommitCast, D: MaterializableScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend&gt;
-    TuTensor&lt;'l, { Tu::Main }, P, D, Chip, Cluster, Slice, Time, Packet, B&gt;
+<p><code>commit_cast::&lt;bf16&gt;()</code> converts <code>f32</code> to <code>bf16</code> on the commit path; <code>commit_cast_relu::&lt;bf16&gt;()</code> also applies ReLU.</p>
+<p>The Vector Engine’s <a href="./vector-engine/cast.html"><code>vector_cast()</code></a> also supports <code>f32</code> → <code>bf16</code>, but the main and sub contexts share that engine.
+Use <code>commit_cast</code> in the main context to convert <code>f32</code> to <code>bf16</code> while the sub context runs Vector Engine operations.</p>
+<pre><code class="language-rust ignore">impl&lt;
+    'l,
+    P: CanApplyCommitCast,
+    D: MaterializableScalar,
+    Chip: M,
+    Cluster: M,
+    Slice: M,
+    Time: M,
+    Packet: M,
+    B: Backend,
+    E: TimeExtent,
+&gt; TuTensor&lt;'l, { Tu::Main }, P, D, Chip, Cluster, Slice, Time, Packet, B, E&gt;
 {
-    /// Runs the Commit Adapter's type-casting stage.
-    ///
-    /// Folds the `f32` → `bf16` cast into the commit path, leaving the
-    /// [Cast Engine](crate::engine::cast) free for sub-context Vector Engine
-    /// work. See [`CommitCast`](crate::prelude::CommitCast) for why this is the
-    /// only conversion, and [`commit_cast_relu`](Self::commit_cast_relu) for the
-    /// variant that fuses a ReLU.
-    ///
-    /// Available only in the main context.
+    /// Casts `f32` to `bf16` on the main commit path, leaving the Vector Engine free.
     #[primitive(TuTensor::commit_cast)]
     pub fn commit_cast&lt;OutD: Scalar&gt;(
         self,
-    ) -&gt; CommitCastTensor&lt;'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B&gt;
+    ) -&gt; CommitCastTensor&lt;'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B, E&gt;
     where
         D: CommitCast&lt;OutD&gt;,
     {
         verify_commit_cast::&lt;Packet&gt;();
-        CommitCastTensor::new(self.device, self.inner.map(|v| v.cast()))
+        CommitCastTensor::new(self.device, self.inner.map(D::cast), self.time_extent, self.tag_write)
     }
 
     /// The same cast with a ReLU fused in, clamping negative values to zero.
@@ -326,12 +334,17 @@ Sub-context itself does not support type casting (consistent with the support ma
     #[primitive(TuTensor::commit_cast_relu)]
     pub fn commit_cast_relu&lt;OutD: Scalar&gt;(
         self,
-    ) -&gt; CommitCastTensor&lt;'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B&gt;
+    ) -&gt; CommitCastTensor&lt;'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B, E&gt;
     where
         D: CommitCast&lt;OutD&gt;,
     {
         verify_commit_cast::&lt;Packet&gt;();
-        CommitCastTensor::new(self.device, self.inner.map(|v| v.cast_relu()))
+        CommitCastTensor::new(
+            self.device,
+            self.inner.map(D::cast_relu),
+            self.time_extent,
+            self.tag_write,
+        )
     }
 }</code></pre>
 <pre><code class="language-rust ignore"><span class="boring">#![feature(adt_const_params)]
@@ -356,14 +369,14 @@ fn commit_cast_relu_example&lt;'l, const T: Tu&gt;(
     input.commit_cast_relu::&lt;bf16&gt;()
 }</code></pre>
 <h2 id="generate-mode"><a class="header" href="#generate-mode">Generate Mode</a></h2>
-<p>Generate Mode fills a DM region with a constant through <code>DmTensorViewMut::memset(value, &amp;mut device.sub)</code>.
-The fill runs in the sub context and takes a value of the tensor’s element type, such as <code>0</code> for <code>i32</code> or <code>const { bf16::from_f32(1.0) }</code> for <code>bf16</code>.</p>
+<p>Generate Mode fills a whole DM tensor with a constant through <code>DmTensor::memset(value, &amp;mut device.sub)</code>.
+The fill runs in the sub context and takes a value of the tensor’s element type, such as <code>0</code> for <code>i32</code> or <code>bf16::from_f32(1.0)</code> for <code>bf16</code>.</p>
 <p>It does not fetch from DM and does not consume any upstream Tensor Unit stream.
-The constant <code>value</code> and the destination are the only inputs; the rest of the Tensor Unit pipeline (Fetch / Switch / Collect / Contraction / Vector / Cast / Transpose / Commit Adapter stages) is bypassed entirely.</p>
-<p>Device compilation requires a compile-time constant value and a whole-region view from <code>view_mut()</code>.
-Non-constant values and tiled sub-view fills are rejected at translation.
-Supported element types are <code>i8</code>, <code>i16</code>, <code>i32</code>, <code>f32</code>, <code>bf16</code>, <code>f8e4m3</code>, and <code>i4</code>; sub-byte regions must be byte-aligned.
-<code>f4e2m1</code> fills are not yet supported by device compilation.</p>
+The constant <code>value</code> and the destination are the only inputs; the rest of the Tensor Unit pipeline is bypassed.</p>
+<p>Device compilation requires a value that folds to a constant during translation; a runtime value is rejected at translation.
+A tile cannot be filled yet, so <code>memset</code> is a method of <code>DmTensor</code> and not of its views.
+Supported element types are <code>i8</code>, <code>i16</code>, <code>i32</code>, <code>f32</code>, <code>bf16</code>, <code>f8e4m3</code>, <code>f8e5m2</code>, <code>i4</code>, and <code>f4e2m1</code>.
+Sub-byte regions must be byte-aligned.</p>
 
                     </main>
 
@@ -373,7 +386,7 @@ Supported element types are <code>i8</code>, <code>i16</code>, <code>i32</code>,
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="../kernel-examples/chip-cluster-reduce.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="../computing-tensors/per-cluster.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -387,7 +400,7 @@ Supported element types are <code>i8</code>, <code>i16</code>, <code>i32</code>,
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="../kernel-examples/chip-cluster-reduce.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="../computing-tensors/per-cluster.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>

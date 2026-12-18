@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -199,14 +199,13 @@ Use <code>--host</code> and <code>--port</code> to change the address that the s
 <pre><code class="language-bash">furiosa-schedule-viewer --host 127.0.0.1 --port 9254
 </code></pre>
 <h3 id="generate-a-schedule-json-file"><a class="header" href="#generate-a-schedule-json-file">Generate a Schedule JSON File</a></h3>
-<p><a href="./kernel-optimizer.html#--dump-schedule-file"><code>--dump-schedule</code></a> writes the compiled schedule to a JSON file.
+<p><a href="./kernel-optimizer.html#--emit-kind"><code>--emit schedule -o</code></a> writes the compiled schedule to a JSON file.
 It is available when compiling a single kernel with <a href="./kernel-optimizer.html#direct-compilation-cargo-furiosa-opt-compile"><code>cargo furiosa-opt compile</code></a>:</p>
 <pre><code class="language-bash">cargo furiosa-opt compile &lt;device-function&gt; \
-  --dump-schedule &lt;path-to-json-file&gt;
+  --exact --emit schedule -o &lt;path-to-json-file&gt;
 </code></pre>
 <p>Provide the function name as the positional <a href="./kernel-optimizer.html#filter">filter</a>.
 If the function name is ambiguous, use the full Rust path, such as <code>kernel::gemm_kernel::gemm_kernel</code>.
-The command still emits the normal kernel artifacts.
 The JSON file is the input for the Schedule Viewer.</p>
 <h2 id="usage"><a class="header" href="#usage">Usage</a></h2>
 <p>Click the drop zone or drag a schedule JSON file onto the page to visualize it.</p>

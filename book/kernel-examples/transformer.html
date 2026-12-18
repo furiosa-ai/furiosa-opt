@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -255,7 +255,7 @@ The exact axis sizes and tensor types are defined in <a href="https://github.com
 <li><strong>Hard constraints</strong>: every kernel has a typed public boundary.
 The vocabulary output uses <code>Wp</code>, while the model vocabulary is <code>W</code>.</li>
 <li><strong>Kernel boundaries</strong>: the Rust module exposes <code>embedding</code>, <code>projection</code>, <code>attention_forward_first</code>, <code>attention_forward</code>, <code>decoder</code>, and <code>final_layer</code> as separate device entry points.</li>
-<li><strong>Mapping and movement</strong>: the source moves host-prepared tensors through HBM and DM and uses the representations required by each engine.
+<li><strong>Mapping and movement</strong>: the source moves host-prepared tensors through DRAM and DM and uses the representations required by each engine.
 See <a href="../mapping-tensors/index.html">Mapping Tensors</a> and <a href="../moving-tensors/index.html">Moving Tensors</a> for those contracts.</li>
 <li><strong>Engine choices</strong>: projection and LM-head contractions use the Contraction Engine.
 RMSNorm and elementwise stages use the Vector Engine.
@@ -267,17 +267,17 @@ See <a href="../scheduling/index.html">Scheduling and Tuning</a>.</li>
 <p>The case study therefore demonstrates how choices compose.
 It does not redefine any individual engine API.</p>
 <h2 id="host-prepared-embedding"><a class="header" href="#host-prepared-embedding">Host-prepared embedding</a></h2>
-<p>The <code>embedding</code> entry point is a host-prepared HBM copy.
-It accepts an <code>HbmTensor&lt;bf16, ..., m![H]&gt;</code> and copies its view into the output HBM tensor with <code>to_hbm_view</code>.
+<p>The <code>embedding</code> entry point is a host-prepared DRAM copy.
+It accepts a <code>DramTensor&lt;bf16, ..., m![H]&gt;</code> and copies its view into the output DRAM tensor with <code>to_dram_view</code>.
 It is not a device lookup from token IDs and must not be described as one.</p>
 <p>The current source implements this step as <a href="https://github.com/furiosa-ai/furiosa-opt/blob/main/furiosa-opt-examples/src/transformer/mod.rs"><code>ops::embedding</code></a>.
 The smoke test is <a href="https://github.com/furiosa-ai/furiosa-opt/blob/main/furiosa-opt-examples/tests/transformer_tests.rs"><code>test_embedding</code></a>.</p>
 <h2 id="decoder-step"><a class="header" href="#decoder-step">Decoder step</a></h2>
 <p><code>projection</code> receives one hidden vector, the projection and RMSNorm weights, the position-dependent <code>cos</code> and <code>sin</code> vectors, and mutable K/V caches.
-It writes Q to HBM and updates the cache.
+It writes Q to DRAM and updates the cache.
 The first attention chunk uses <code>attention_forward_first</code>.
 Later chunks use <code>attention_forward</code> to continue the online reduction state.</p>
-<p><code>decoder</code> consumes the attention output and its reduction state, writes the residual stream back to HBM, and applies the output projection, residual path, RMSNorm, MLP, and final residual path.
+<p><code>decoder</code> consumes the attention output and its reduction state, writes the residual stream back to DRAM, and applies the output projection, residual path, RMSNorm, MLP, and final residual path.
 The function signatures define the required inputs and outputs.
 The implementation details are in <a href="https://github.com/furiosa-ai/furiosa-opt/blob/main/furiosa-opt-examples/src/transformer/mod.rs"><code>furiosa-opt-examples/src/transformer/mod.rs</code></a>.</p>
 <p>The boundary test <a href="https://github.com/furiosa-ai/furiosa-opt/blob/main/furiosa-opt-examples/tests/transformer_tests.rs"><code>test_decoder_step_wires_kernel_boundaries</code></a> passes host-prepared input through projection, one attention chunk, and decoder with zero weights.
@@ -295,7 +295,7 @@ Interpretation of padded entries belongs to the caller.</p>
 </code></pre>
 <p>The tests use seeded small fixtures and compare each supported boundary against host equations.
 They do not require model files or a sampling loop.
-Compile a selected device entry point with <code>--dump-schedule</code> to produce schedule data.
+Compile a selected device entry point with <code>--emit schedule -o schedule.json</code> to produce schedule data.
 Inspect the result with the <a href="../tools/schedule-viewer.html">Schedule Viewer</a> and follow the <a href="../scheduling/index.html">Scheduling and Tuning</a> comparison protocol.</p>
 <p>Keep changes disciplined: establish the oracle first, record a baseline schedule, change one mapping, movement, engine, or shape choice, and compare the same artifact.
 Do not infer throughput from the oracle or from source order.</p>

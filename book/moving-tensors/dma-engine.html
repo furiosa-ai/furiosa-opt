@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -178,7 +178,7 @@
                     <main>
                         <h1 id="dma-engine"><a class="header" href="#dma-engine">DMA Engine</a></h1>
 <p>The DMA Engine moves tensors directly between memory tiers without engaging the Tensor Unit pipeline, so use it for residency or layout changes that require no compute stage.</p>
-<p>Choose DMA for HBM↔HBM, HBM↔DM, DM↔DM, or DM↔SPM movement when no Fetch, compute, or Commit stage is needed.
+<p>Choose DMA for DRAM↔DRAM, DRAM↔DM, DM↔DM, or DM↔SPM movement when no Fetch, compute, or Commit stage is needed.
 The Interface examples show how source tensors, destination mappings, and <code>tdma</code> or <code>pdma</code> contexts combine.
 Each transfer pairs two coordinated stages:</p>
 <ul>
@@ -190,55 +190,55 @@ Tensor DMA spans cross-DMN, cross-cluster, and cross-chip transfers, with chip I
 <p>See <a href="#optimizations">Optimizations</a> for transfer throughput considerations.</p>
 <h2 id="interface"><a class="header" href="#interface">Interface</a></h2>
 <p>A DMA transfer takes a tensor in one memory tier and produces a tensor in another (or the same) tier.
-The kernel writer calls <code>.to_dm()</code>, <code>.to_hbm()</code>, or related methods on the source tensor, passing in a <code>DmaContext</code>:</p>
+The kernel writer calls <code>.to_dm()</code>, <code>.to_dram()</code>, or related methods on a view of the source tensor, <code>tensor.view()</code> or a tile of it, passing in a <code>DmaContext</code>. A whole tensor also has <code>to_dm</code>, <code>to_dram</code> and <code>to_spm</code> itself, as shorthands for <code>tensor.view().to_*()</code>:</p>
 <ul>
-<li><code>Device::tdma</code>: Tensor DMA context for on-chip transfers (HBM ↔ HBM, HBM ↔ DM, DM ↔ DM, DM ↔ SPM).</li>
-<li><code>Device::pdma</code>: PCIe DMA context for host ↔ HBM transfers (see <a href="#pcie-dma">PCIe DMA</a>).</li>
+<li><code>Device::tdma</code>: Tensor DMA context for on-chip transfers (DRAM ↔ DRAM, DRAM ↔ DM, DM ↔ DM, DM ↔ SPM).</li>
+<li><code>Device::pdma</code>: PCIe DMA context for host ↔ DRAM transfers (see <a href="#pcie-dma">PCIe DMA</a>).</li>
 </ul>
 <pre><code class="language-rust ignore"></code></pre>
 <p>The compiler derives the read and write sequencer configurations from the source and destination tensor types.
-An HBM-to-DM transfer keeps the HBM <code>Chip</code> dimension and specifies the destination <code>Cluster</code>, <code>Slice</code>, and <code>Element</code> dimensions.
-A DM-to-DM transfer may specify new <code>Chip</code>, <code>Cluster</code>, <code>Slice</code>, and <code>Element</code> dimensions, while an HBM destination specifies <code>Chip</code> and <code>Element</code>.</p>
-<p>The example below transposes a tensor from <code>[A, B, C]</code> to <code>[C, A, B]</code> using two HBM-to-HBM transfers:</p>
+A DRAM-to-DM transfer keeps the DRAM <code>Chip</code> dimension and specifies the destination <code>Cluster</code>, <code>Slice</code>, and <code>Element</code> dimensions.
+A DM-to-DM transfer may specify new <code>Chip</code>, <code>Cluster</code>, <code>Slice</code>, and <code>Element</code> dimensions, while a DRAM destination specifies <code>Chip</code> and <code>Element</code>.</p>
+<p>The example below transposes a tensor from <code>[A, B, C]</code> to <code>[C, A, B]</code> using two DRAM-to-DRAM transfers:</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">extern crate furiosa_opt_std;
 </span><span class="boring">use furiosa_opt_std::prelude::*;
 </span>axes![A = 8, B = 16, C = 32];
 
 fn transpose_simple(
     device: &amp;mut Device,
-    input: &amp;HbmTensor&lt;f32, m![1], m![A, B, C]&gt;,
-) -&gt; HbmTensor&lt;f32, m![1], m![C, A, B]&gt; {
+    input: &amp;DramTensor&lt;f32, m![1], m![A, B, C]&gt;,
+) -&gt; DramTensor&lt;f32, m![1], m![C, A, B]&gt; {
     // Step 1: [A, B, C] → [A, C, B]
-    let intermediate: HbmTensor&lt;f32, m![1], m![A, C, B]&gt; = input.to_hbm(&amp;mut device.tdma);
+    let intermediate: DramTensor&lt;f32, m![1], m![A, C, B]&gt; = input.to_dram(&amp;mut device.tdma);
 
     // Step 2: [A, C, B] → [C, A, B]
-    intermediate.to_hbm(&amp;mut device.tdma)
+    intermediate.to_dram(&amp;mut device.tdma)
 }
 <span class="boring">
 </span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">let in_hbm = HbmTensor::&lt;f32, m![1], m![A, B, C]&gt;::new();
-</span><span class="boring">let _out_hbm = transpose_simple(&amp;mut device, &amp;in_hbm);
+</span><span class="boring">let in_dram = DramTensor::&lt;f32, m![1], m![A, B, C]&gt;::new();
+</span><span class="boring">let _out_dram = transpose_simple(&amp;mut device, &amp;in_dram);
 </span><span class="boring">
 </span><span class="boring">Ok(())
 </span><span class="boring">}</span></code></pre>
 <p>A transfer that crosses tiers also takes a layout transformation through the destination type’s mapping.
-For an HBM-to-DM transfer, the destination DM tensor adds <code>Cluster</code> and <code>Slice</code> axes that distribute and broadcast the tensor across hardware partitions.</p>
+For a DRAM-to-DM transfer, the destination DM tensor adds <code>Cluster</code> and <code>Slice</code> axes that distribute and broadcast the tensor across hardware partitions.</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">extern crate furiosa_opt_std;
 </span><span class="boring">use furiosa_opt_std::prelude::*;
 </span>axes![A = 2048];
 
-fn hbm_to_dm(
+fn dram_to_dm(
     device: &amp;mut Device,
-    input: &amp;HbmTensor&lt;i8, m![1], m![A]&gt;,
+    input: &amp;DramTensor&lt;i8, m![1], m![A]&gt;,
 ) -&gt; DmTensor&lt;i8, m![1], m![1 # 2], m![A / 8], m![A % 8]&gt; {
     input.to_dm::&lt;m![1 # 2], m![A / 8], m![A % 8]&gt;(&amp;mut device.tdma)
 }
 <span class="boring">
 </span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">let in_hbm = HbmTensor::&lt;i8, m![1], m![A]&gt;::new();
-</span><span class="boring">let _out_dm = hbm_to_dm(&amp;mut device, &amp;in_hbm);
+</span><span class="boring">let in_dram = DramTensor::&lt;i8, m![1], m![A]&gt;::new();
+</span><span class="boring">let _out_dm = dram_to_dm(&amp;mut device, &amp;in_dram);
 </span><span class="boring">
 </span><span class="boring">Ok(())
 </span><span class="boring">}</span></code></pre>
@@ -250,11 +250,11 @@ The subsections below describe its static structure, sequencer representation, d
 <blockquote class="blockquote-tag blockquote-tag-note">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Note</p>
 <p>The Tensor Unit (via <a href="./fetch-engine.html">Fetch</a> and <a href="./commit-engine.html">Commit</a> Engines) is often more efficient than DMA for SRAM-to-SRAM transfers, since DMA may underutilize SRAM slice bandwidth.
-HBM bandwidth, however, is typically the bottleneck in practice, making this gap less critical for HBM ↔ DM transfers.</p>
+DRAM bandwidth, however, is typically the bottleneck in practice, making this gap less critical for DRAM ↔ DM transfers.</p>
 </blockquote>
 <h3 id="static-structure"><a class="header" href="#static-structure">Static Structure</a></h3>
 <p><code>Chip</code>, <code>Cluster</code>, and <code>Slice</code> are the hardware spatial parallelism dimensions.
-The 8 DMA Engines per chip transfer between different memory components in parallel (e.g., engine #0 handles HBM ↔ DM while engine #1 handles DM ↔ DM).</p>
+The 8 DMA Engines per chip transfer between different memory components in parallel (e.g., engine #0 handles DRAM ↔ DM while engine #1 handles DM ↔ DM).</p>
 <p>Each DMA Engine runs paired read and write sequencers in lockstep.
 The read sequencer traverses source addresses, the write sequencer traverses destination addresses.
 Both share the same loop count but use different strides and base addresses, since the layout transformation reorders how the same logical elements appear in source vs. destination memory.
@@ -309,12 +309,12 @@ It then derives the paired strides.</p>
   A -&gt; 256 : 65,536,
   B -&gt; 256 : 256,
   C -&gt; 256 : 1,
-] : 256, HBM @ 0
+] : 256, DRAM @ 0
 write_sequencer = [
   A -&gt; 256 : 256,
   B -&gt; 256 : 65,536,
   C -&gt; 256 : 1,
-] : 256, HBM @ 256³
+] : 256, DRAM @ 256³
 </code></pre>
 <p>These combine into a single <code>DmaSequencer</code> with paired strides per entry.
 Each side of the unified <code>DmaSequencer</code> (read or write) can be displayed as a single-stride sequencer for that direction, omitting the paired-stride bracket for clarity.</p>
@@ -343,13 +343,13 @@ Violations cause correctness errors or hardware exceptions, not just performance
 <tr><th>Tier</th><th>Read</th><th>Write</th></tr>
 </thead>
 <tbody>
-<tr><td>HBM</td><td>1 byte</td><td>1 byte</td></tr>
+<tr><td>DRAM</td><td>1 byte</td><td>1 byte</td></tr>
 <tr><td>DM (SRAM)</td><td>1 byte</td><td>8 bytes</td></tr>
 <tr><td>SPM</td><td>1 byte</td><td>1 byte</td></tr>
 </tbody>
 </table>
 </div>
-<p>HBM ↔ DM transfers additionally require 8-byte alignment for the read address, write address, and packet size, regardless of the table above.
+<p>DRAM ↔ DM transfers additionally require 8-byte alignment for the read address, write address, and packet size, regardless of the table above.
 The asymmetric DM rule reflects asymmetric SRAM hardware.
 Read ports use byte-select logic to extract arbitrary byte ranges, but write ports operate on full 8-byte bank-width units.
 Misaligned DM writes therefore trigger a Read-Modify-Write operation that triples the write time and blocks other operations on the affected bank.</p>
@@ -369,7 +369,7 @@ Misaligned DM writes therefore trigger a Read-Modify-Write operation that triple
 <tr><th>Tier</th><th>Peak bandwidth</th></tr>
 </thead>
 <tbody>
-<tr><td>HBM</td><td>1.5 TB/s per chip (32 channels × 48 GB/s per channel at 0.75 GHz)</td></tr>
+<tr><td>DRAM</td><td>1.5 TB/s per chip (32 channels × 48 GB/s per channel at 0.75 GHz)</td></tr>
 <tr><td>DM</td><td>256 B/cycle per cluster (with DMN interleaving, 128 B/cycle per DMN)</td></tr>
 <tr><td>SPM</td><td>128 B/cycle per cluster (same-chip only)</td></tr>
 <tr><td>PCIe</td><td>30 B/cycle for both reads and writes (see <a href="#pcie-dma">PCIe DMA</a>)</td></tr>
@@ -377,20 +377,20 @@ Misaligned DM writes therefore trigger a Read-Modify-Write operation that triple
 </table>
 </div>
 <p>Each DMA Engine moves up to 256 B/cycle on its own.
-HBM bandwidth is shared across all engines transferring HBM data, so an aggregate saturating HBM is bounded by the 1.5 TB/s HBM peak rather than by any per-engine sum.</p>
+DRAM bandwidth is shared across all engines transferring DRAM data, so an aggregate saturating DRAM is bounded by the 1.5 TB/s DRAM peak rather than by any per-engine sum.</p>
 <p>Same-cluster DM-to-DM transfers serialize their reads and writes, since both phases contend for the same DM bank access.
-Cross-tier transfers like HBM ↔ DM pipeline the read and write phases.</p>
+Cross-tier transfers like DRAM ↔ DM pipeline the read and write phases.</p>
 <blockquote class="blockquote-tag blockquote-tag-note">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Note</p>
 <p>The Tensor Unit (via <a href="./fetch-engine.html">Fetch</a> and <a href="./commit-engine.html">Commit</a> Engines) is often more efficient than DMA for SRAM-to-SRAM transfers, since DMA may underutilize SRAM slice bandwidth.
-HBM bandwidth, however, is typically the bottleneck in practice, making this gap less critical for HBM ↔ DM transfers.</p>
+DRAM bandwidth, however, is typically the bottleneck in practice, making this gap less critical for DRAM ↔ DM transfers.</p>
 </blockquote>
 <h3 id="channel-and-dmn-interleaving"><a class="header" href="#channel-and-dmn-interleaving">Channel and DMN Interleaving</a></h3>
 <p>Sustaining peak bandwidth requires interleaving access patterns across the underlying memory partitions.</p>
-<p>HBM channel selection uses address bits 9 to 28, and address bit 8 is the stack bit.
+<p>DRAM channel selection uses address bits 9 to 28, and address bit 8 is the stack bit.
 Access patterns must toggle all of these bits to spread requests across all 32 channels.
 Missing the stack bit (address bit 8) alone halves effective bandwidth by routing all requests to only 16 of the 32 channels.
-Repeated access to the same HBM bank can toggle row-address bits 21 and above.
+Repeated access to the same DRAM bank can toggle row-address bits 21 and above.
 Each conflict costs about 40 cycles and can reduce bandwidth by an order of magnitude.
 FR-FCFS memory scheduling recovers some throughput, but the fundamental cost remains severe.</p>
 <p>DM bandwidth requires alternating between both DMNs (each 128 B/cycle), so a single-DMN access pattern halves DM bandwidth.</p>
@@ -400,8 +400,8 @@ Combining multiple transfers into fewer commands amortizes this cost, while hete
 <p>Within a single command, the hardware splits each packet into 256-byte units, so an n-byte packet becomes <code>ceil(n / 256)</code> AXI requests.
 A 4,095-byte packet therefore costs 16 requests, while a 4,099-byte packet (a prime length, awkwardly placed past the 4,096-byte limit) requires splitting into multiple commands.
 The innermost-loop stride (<code>stride0</code>) determines packet alignment: when <code>stride0</code> is 256-byte aligned, the cycle count is <code>ceil(stride0 / 256)</code>.
-When <code>stride0</code> is not 256-byte aligned, HBM writes additionally pay a Read-Modify-Write penalty for the partial 256-byte block.
-HBM reads incur only the <code>ceil</code> overhead, and DM operations are largely unaffected by this kind of misalignment.</p>
+When <code>stride0</code> is not 256-byte aligned, DRAM writes additionally pay a Read-Modify-Write penalty for the partial 256-byte block.
+DRAM reads incur only the <code>ceil</code> overhead, and DM operations are largely unaffected by this kind of misalignment.</p>
 <p>DMA has the lowest DM bank-access priority, so 64+ consecutive same-bank accesses from the Fetch or Commit Engine can starve it and trigger a NoC timeout.
 See <a href="./memory-performance.html#bank-starvation">DM Bank Starvation</a> for details.</p>
 <h2 id="detailed-examples"><a class="header" href="#detailed-examples">Detailed Examples</a></h2>
@@ -414,13 +414,13 @@ Example 6 illustrates heterogeneous segmentation when shapes do not divide evenl
 <li><code>slice_stride</code>: The virtual address span of one in-slice DM partition (4 MB).</li>
 <li><code>DMN_stride</code>: The address span between two DMNs within the same cluster.</li>
 </ul>
-<h3 id="example-1-hbm--hbm-layout-transformation"><a class="header" href="#example-1-hbm--hbm-layout-transformation">Example 1: HBM ↔ HBM Layout Transformation</a></h3>
+<h3 id="example-1-dram--dram-layout-transformation"><a class="header" href="#example-1-dram--dram-layout-transformation">Example 1: DRAM ↔ DRAM Layout Transformation</a></h3>
 <p>Arguments:</p>
 <ul>
 <li><code>axes![A = 8, B = 8, C = 256]</code></li>
 <li><code>dtype = i8</code></li>
-<li>Source: HBM at offset <code>0</code>, mapping <code>m![A, B, C]</code></li>
-<li>Destination: HBM at offset <code>16,384</code>, mapping <code>m![B, A, C]</code></li>
+<li>Source: DRAM at offset <code>0</code>, mapping <code>m![A, B, C]</code></li>
+<li>Destination: DRAM at offset <code>16,384</code>, mapping <code>m![B, A, C]</code></li>
 <li>Stream: time <code>m![A, B]</code>, packet <code>m![C]</code></li>
 </ul>
 <p>Generated sequencers:</p>
@@ -428,26 +428,26 @@ Example 6 illustrates heterogeneous segmentation when shapes do not divide evenl
   A -&gt; 8   : 2,048,
   B -&gt; 8   : 256,
   C -&gt; 256 : 1,
-] : 256, HBM @ 0
+] : 256, DRAM @ 0
 
 write = [
   A -&gt; 8   : 256,
   B -&gt; 8   : 2,048,
   C -&gt; 256 : 1,
-] : 256, HBM @ 16,384
+] : 256, DRAM @ 16,384
 </code></pre>
-<p>The non-innermost strides (256 and 2,048) toggle HBM address bits 8 (stack) and 11 (channel), spreading every request across distinct HBM channels for parallel execution.
+<p>The non-innermost strides (256 and 2,048) toggle DRAM address bits 8 (stack) and 11 (channel), spreading every request across distinct DRAM channels for parallel execution.
 A single 256-byte transfer takes 4 cycles per channel at 0.75 GHz, but parallel channel distribution sustains near-peak bandwidth.
 Total time: approximately 64 read requests + 64 write requests at 1 GHz, plus 500 cycles startup ≈ 628 cycles.</p>
-<p>When 4 DMA Engines share HBM ↔ HBM traffic, each gets approximately 0.1875 TB/s out of the 0.75 TB/s read bandwidth.
+<p>When 4 DMA Engines share DRAM ↔ DRAM traffic, each gets approximately 0.1875 TB/s out of the 0.75 TB/s read bandwidth.
 Even with <code>stride0 = 256</code>, no single engine completes one request per cycle under that share.</p>
-<h3 id="example-2-hbm--dm-with-full-bandwidth"><a class="header" href="#example-2-hbm--dm-with-full-bandwidth">Example 2: HBM → DM with Full Bandwidth</a></h3>
-<p>This cross-tier transfer pipelines reads and writes by interleaving across HBM channels and both DMNs.</p>
+<h3 id="example-2-dram--dm-with-full-bandwidth"><a class="header" href="#example-2-dram--dm-with-full-bandwidth">Example 2: DRAM → DM with Full Bandwidth</a></h3>
+<p>This cross-tier transfer pipelines reads and writes by interleaving across DRAM channels and both DMNs.</p>
 <p>Arguments:</p>
 <ul>
 <li><code>axes![A = 256, B = 256, C = 256]</code></li>
 <li><code>dtype = i8</code></li>
-<li>Source: HBM at chip 0, mapping <code>m![B, A, C]</code></li>
+<li>Source: DRAM at chip 0, mapping <code>m![B, A, C]</code></li>
 <li>Destination: DM at chip 0, cluster 0, slice 0. Slice mapping <code>m![A / 4]</code>, element mapping <code>m![A % 4, B, C]</code></li>
 <li>Stream: time <code>m![B, A % 4, A / 4 % 32, A / 128]</code>, packet <code>m![C]</code></li>
 </ul>
@@ -458,7 +458,7 @@ Even with <code>stride0 = 256</code>, no single engine completes one request per
   A/4%32 -&gt; 32  : 1,024,
   A/128  -&gt; 2   : 32,768,
   C      -&gt; 256 : 1,
-] : 256, HBM @ 0
+] : 256, DRAM @ 0
 
 write = [
   B      -&gt; 256 : 256,
@@ -468,7 +468,7 @@ write = [
   C      -&gt; 256 : 1,
 ] : 256, DM @ 0
 </code></pre>
-<p>On the HBM side, the 32,768-stride on <code>A/128=2</code> interleaves access across channels, and the hardware command queue keeps all 65,536 requests (256 × 4 × 32 × 2) flowing.
+<p>On the DRAM side, the 32,768-stride on <code>A/128=2</code> interleaves access across channels, and the hardware command queue keeps all 65,536 requests (256 × 4 × 32 × 2) flowing.
 On the DM side, <code>slice_stride</code> and <code>DMN_stride</code> interleave consecutive 256-byte writes across the two DMNs, keeping both at one request per cycle.
 Reads and writes pipeline across tiers, so total time is approximately max(65,536 read cycles, 65,536 write cycles) + 500 startup ≈ 66,036 cycles.</p>
 <h3 id="example-3-dm--dm-within-one-cluster"><a class="header" href="#example-3-dm--dm-within-one-cluster">Example 3: DM → DM Within One Cluster</a></h3>
@@ -505,14 +505,14 @@ Total time: approximately 131,072 cycles (65,536 reads + 65,536 writes) + 500 st
 <p>Choose <code>C</code> to be a multiple of 256 when possible.
 For <code>C = 256n + r</code> with <code>0 &lt; r &lt; 256</code>, the cycle count grows by a factor of <code>n+1</code> because each access splits into more requests, even though the total data volume changes only slightly.</p>
 </blockquote>
-<h3 id="example-4-hbm-bank-conflict-pathology"><a class="header" href="#example-4-hbm-bank-conflict-pathology">Example 4: HBM Bank-Conflict Pathology</a></h3>
-<p>DM interleaving is healthy here, but a pathological HBM access pattern costs roughly 10x the well-tuned cycle count.</p>
+<h3 id="example-4-dram-bank-conflict-pathology"><a class="header" href="#example-4-dram-bank-conflict-pathology">Example 4: DRAM Bank-Conflict Pathology</a></h3>
+<p>DM interleaving is healthy here, but a pathological DRAM access pattern costs roughly 10x the well-tuned cycle count.</p>
 <p>Arguments:</p>
 <ul>
 <li>1 chip (8 DMNs)</li>
 <li><code>axes![A = 64, B = 2,048, C = 1,024]</code></li>
 <li><code>dtype = i8</code></li>
-<li>Source: HBM, with cluster mapping <code>m![B / 1024]</code>, slice mapping <code>m![B / 256 % 4, A]</code>, element mapping <code>m![B % 256, C]</code></li>
+<li>Source: DRAM, with cluster mapping <code>m![B / 1024]</code>, slice mapping <code>m![B / 256 % 4, A]</code>, element mapping <code>m![B % 256, C]</code></li>
 <li>Destination: DM, with slice mapping <code>m![A / 4]</code>, element mapping <code>m![B, A % 4, C]</code></li>
 <li>Stream: cluster <code>m![B / 1024]</code>, slice <code>m![B / 256 % 4]</code>, time <code>m![B % 256, C / 256, A % 32, A / 32]</code>, packet <code>m![C % 256]</code></li>
 </ul>
@@ -523,7 +523,7 @@ For <code>C = 256n + r</code> with <code>0 &lt; r &lt; 256</code>, the cycle cou
   A%32  -&gt; 32  : 2²¹,
   A/32  -&gt; 2   : 2²⁶,
   C%256 -&gt; 256 : 1,
-] : 256, HBM @ (i·2²⁰ + j·2¹⁸)
+] : 256, DRAM @ (i·2²⁰ + j·2¹⁸)
 
 write = [
   B%256 -&gt; 256 : 1,024,
@@ -533,24 +533,24 @@ write = [
   C%256 -&gt; 256 : 1,
 ] : 256, DM @ (cluster_i, dmn_j, 0)
 </code></pre>
-<p>The strides on <code>A%32</code> and <code>A/32</code> toggle HBM address bits 21 and 26, which select the row within an HBM bank.
+<p>The strides on <code>A%32</code> and <code>A/32</code> toggle DRAM address bits 21 and 26, which select the row within a DRAM bank.
 Consecutive accesses within each channel therefore close one row and open the next on nearly every request, paying approximately 40 cycles per access.
 Channel interleaving via <code>C / 256 = 4</code> (stride 256) does spread requests across all 32 channels, but cannot hide the row-conflict cost within each channel.</p>
 <p>Performance breakdown:</p>
 <ul>
-<li>HBM reads: 524,288 total requests across 32 channels = 16,384 per channel × ~40 cycles ≈ 655,360 cycles.</li>
+<li>DRAM reads: 524,288 total requests across 32 channels = 16,384 per channel × ~40 cycles ≈ 655,360 cycles.</li>
 <li>DM writes: 65,536 requests per DMN at one per cycle, hidden under the read latency.</li>
 </ul>
 <p>Total time: approximately 655,360 cycles + 500 startup ≈ 655,860 cycles.
 FR-FCFS scheduling recovers some throughput, but the order-of-magnitude penalty remains.</p>
 <h3 id="example-5-missing-stack-bit-pathology"><a class="header" href="#example-5-missing-stack-bit-pathology">Example 5: Missing Stack Bit Pathology</a></h3>
-<p>The access pattern fails to interleave across HBM’s stack dimension (address bit 8), routing all traffic to half the channels and halving effective bandwidth.</p>
+<p>The access pattern fails to interleave across DRAM’s stack dimension (address bit 8), routing all traffic to half the channels and halving effective bandwidth.</p>
 <p>Arguments:</p>
 <ul>
 <li>1 chip (8 DMNs)</li>
 <li><code>axes![A = 8, B = 64, C = 8, D = 512]</code></li>
 <li><code>dtype = i8</code></li>
-<li>Source: HBM, mapping <code>m![A, B, C, D]</code></li>
+<li>Source: DRAM, mapping <code>m![A, B, C, D]</code></li>
 <li>Destination: DM, with cluster mapping <code>m![A / 4]</code>, slice mapping <code>m![A % 4, B]</code>, element mapping <code>m![C, D % 256]</code></li>
 <li>Stream: cluster <code>m![A / 4]</code>, slice <code>m![A % 4]</code>, time <code>m![C, B % 32, B / 32]</code>, packet <code>m![D % 256]</code></li>
 </ul>
@@ -560,7 +560,7 @@ FR-FCFS scheduling recovers some throughput, but the order-of-magnitude penalty 
   B%32  -&gt; 32  : 4,096,
   B/32  -&gt; 2   : 131,072,
   D%256 -&gt; 256 : 1,
-] : 256, HBM @ (i·2²⁰ + j·2¹⁸)
+] : 256, DRAM @ (i·2²⁰ + j·2¹⁸)
 
 write = [
   C     -&gt; 8   : 256,
@@ -569,14 +569,14 @@ write = [
   D%256 -&gt; 256 : 1,
 ] : 256, DM @ (cluster_i, dmn_j, 0)
 </code></pre>
-<p>The <code>C</code> stride of 512 never toggles HBM address bit 8 (the stack bit), so the eight DMNs concentrate on 16 of the 32 HBM channels.</p>
+<p>The <code>C</code> stride of 512 never toggles DRAM address bit 8 (the stack bit), so the eight DMNs concentrate on 16 of the 32 DRAM channels.</p>
 <p>Performance breakdown:</p>
 <ul>
-<li>HBM reads (bottleneck): 4,096 total requests across 16 channels = 256 per channel × ~5.3 cycles per request at 1 GHz ≈ 1,357 cycles.</li>
+<li>DRAM reads (bottleneck): 4,096 total requests across 16 channels = 256 per channel × ~5.3 cycles per request at 1 GHz ≈ 1,357 cycles.</li>
 <li>DM writes: 512 requests per DMN, pipelined under the reads.</li>
 </ul>
 <p>Total time: approximately 1,357 cycles + 500 startup ≈ 1,857 cycles.
-Restoring stack-bit interleaving across all 32 channels would halve the HBM cycle count.</p>
+Restoring stack-bit interleaving across all 32 channels would halve the DRAM cycle count.</p>
 <h3 id="example-6-heterogeneous-dmn-segmentation"><a class="header" href="#example-6-heterogeneous-dmn-segmentation">Example 6: Heterogeneous DMN Segmentation</a></h3>
 <p>When tensor shapes do not divide evenly across DMNs, the compiler segments the boundary DMN’s work into multiple commands, each paying its own startup latency.</p>
 <p>Arguments:</p>
@@ -585,7 +585,7 @@ Restoring stack-bit interleaving across all 32 channels would halve the HBM cycl
 <li><code>axes![A = 15, B = 32, C = 256, D = 8]</code></li>
 <li><code>dtype = i8</code></li>
 <li>Source: DM, with (writing <code>A' = A + 1#</code>) chip mapping <code>m![D / 2]</code>, cluster mapping <code>m![D % 2]</code>, slice mapping <code>m![A' / 4, A' / 2 % 2, B]</code>, element mapping <code>m![A' % 2, C]</code></li>
-<li>Destination: HBM, with chip mapping <code>m![D / 2]</code>, element mapping <code>m![D % 2, B, A, C]</code></li>
+<li>Destination: DRAM, with chip mapping <code>m![D / 2]</code>, element mapping <code>m![D % 2, B, A, C]</code></li>
 <li>Stream (per-DMN, expressed as <code>StreamFn(chip_i, cluster_j, slice_k)</code>):</li>
 </ul>
 <pre><code class="language-text">StreamFn(chip_i, cluster_j, slice_k) = let A' = A + 1# in
@@ -618,13 +618,13 @@ See <a href="../kernel-examples/chip-cluster-reduce.html">Chip and Cluster Reduc
 <tr><th>API</th><th>Meaning</th><th>Shape effect</th><th>Execution</th></tr>
 </thead>
 <tbody>
-<tr><td><code>source.chip_shuffle(sources)</code></td><td>Select one source chip for each target chip</td><td>None</td><td>Deferred Tensor DMA</td></tr>
-<tr><td><code>source.cluster_swap()</code></td><td>Exchange source clusters 0 and 1 within each chip</td><td>None</td><td>Deferred Tensor DMA</td></tr>
-<tr><td><code>source.chip_slice::&lt;Axis, Output&gt;(indices)</code></td><td>Select one <code>Axis</code> coordinate for each target chip</td><td>Change <code>Element</code> to <code>Output</code></td><td>Deferred Tensor DMA</td></tr>
-<tr><td><code>source.cluster_slice::&lt;Axis, Output&gt;(indices)</code></td><td>Select one <code>Axis</code> coordinate for each target cluster</td><td>Change <code>Element</code> to <code>Output</code></td><td>Deferred Tensor DMA</td></tr>
+<tr><td><code>tensor.view().chip_shuffle(sources)</code></td><td>Select one source chip for each target chip</td><td>None</td><td>Deferred Tensor DMA</td></tr>
+<tr><td><code>tensor.view().cluster_swap()</code></td><td>Exchange source clusters 0 and 1 within each chip</td><td>None</td><td>Deferred Tensor DMA</td></tr>
+<tr><td><code>tensor.view().chip_slice::&lt;Axis, Output&gt;(indices)</code></td><td>Select one <code>Axis</code> coordinate for each target chip</td><td>Change <code>Element</code> to <code>Output</code></td><td>Deferred Tensor DMA</td></tr>
+<tr><td><code>tensor.view().cluster_slice::&lt;Axis, Output&gt;(indices)</code></td><td>Select one <code>Axis</code> coordinate for each target cluster</td><td>Change <code>Element</code> to <code>Output</code></td><td>Deferred Tensor DMA</td></tr>
 <tr><td><code>tensor.asymmetric_chip_slice::&lt;Axis, Output&gt;(...)</code></td><td>Select one local <code>Axis</code> coordinate for each chip</td><td>Remove <code>Axis</code> from <code>Element</code></td><td>Immediate sub-context parallel copy</td></tr>
 <tr><td><code>tensor.asymmetric_cluster_slice::&lt;Axis, Output&gt;(...)</code></td><td>Select one local <code>Axis</code> coordinate for each cluster</td><td>Remove <code>Axis</code> from <code>Element</code></td><td>Immediate sub-context parallel copy</td></tr>
-<tr><td><code>source.hbm_chip_shuffle(dma, sources)</code></td><td>Select one source chip for each target HBM chip</td><td>None</td><td>Immediate HBM DMA</td></tr>
+<tr><td><code>tensor.dram_chip_shuffle(dma, sources)</code></td><td>Select one source chip for each target DRAM chip</td><td>None</td><td>Immediate DRAM DMA</td></tr>
 </tbody>
 </table>
 </div>
@@ -674,11 +674,11 @@ It changes which chip supplies each value without changing the tensor shape.</p>
     device: &amp;mut Device,
     dm: &amp;DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![B, C, D]&gt;,
 ) -&gt; DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![B, C, D]&gt; {
-    dm.chip_shuffle([1, 2, 3, 0]).to_dm(&amp;mut device.tdma)
+    dm.view().chip_shuffle([1, 2, 3, 0]).to_dm(&amp;mut device.tdma)
 }
 <span class="boring">}</span></code></pre>
-<h4 id="hbm-chip-shuffle"><a class="header" href="#hbm-chip-shuffle">HBM Chip Shuffle</a></h4>
-<p><code>HbmTensor::hbm_chip_shuffle</code> and <code>HbmTensorView::hbm_chip_shuffle</code> copy each target chip slot from the source chip selected by <code>sources</code> and return a fresh <code>HbmTensor</code> with the same <code>Chip</code> and <code>Element</code> mappings.
+<h4 id="dram-chip-shuffle"><a class="header" href="#dram-chip-shuffle">DRAM Chip Shuffle</a></h4>
+<p><code>DramTensor::dram_chip_shuffle</code> copies each target chip slot of the whole tensor from the source chip selected by <code>sources</code> and return a fresh <code>DramTensor</code> with the same <code>Chip</code> and <code>Element</code> mappings.
 The source list follows <code>sources[target_chip] = source_chip</code> and must be a permutation of every position in <code>Chip</code>.
 Inter-chip shuffles use the system-wide global chip IDs.</p>
 <p>For every element coordinate <code>e</code>, the pattern <code>[1, 2, 3, 0]</code> has the following value semantics:
@@ -700,16 +700,16 @@ Here, <code>in[p, e]</code> is the input on source chip <code>p</code>, and <cod
 </span><span class="boring">fn main() {
 </span><span class="boring">extern crate furiosa_opt_std;
 </span><span class="boring">use furiosa_opt_std::prelude::*;
-</span>axes![HbmChip = 4, HbmElement = 256];
+</span>axes![DramChip = 4, DramElement = 256];
 
-fn hbm_chip_shuffle(
+fn dram_chip_shuffle(
     device: &amp;mut Device,
-    hbm: &amp;HbmTensor&lt;i32, m![HbmChip], m![HbmElement]&gt;,
-) -&gt; HbmTensor&lt;i32, m![HbmChip], m![HbmElement]&gt; {
-    hbm.hbm_chip_shuffle(&amp;mut device.tdma, &amp;[1, 2, 3, 0])
+    dram: &amp;DramTensor&lt;i32, m![DramChip], m![DramElement]&gt;,
+) -&gt; DramTensor&lt;i32, m![DramChip], m![DramElement]&gt; {
+    dram.dram_chip_shuffle(&amp;mut device.tdma, &amp;[1, 2, 3, 0])
 }
 <span class="boring">}</span></code></pre>
-<p>The DMA argument may be either <code>tdma</code> or <code>pdma</code> because both engines support HBM-to-HBM transfers.</p>
+<p>The DMA argument may be either <code>tdma</code> or <code>pdma</code> because both engines support DRAM-to-DRAM transfers.</p>
 <h4 id="cluster-swap"><a class="header" href="#cluster-swap">Cluster Swap</a></h4>
 <p><code>cluster_swap()</code> exchanges source clusters 0 and 1 within every chip.
 It changes which cluster supplies each value without changing the tensor shape.</p>
@@ -734,7 +734,7 @@ It changes which cluster supplies each value without changing the tensor shape.<
     device: &amp;mut Device,
     dm: &amp;DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![B, C, D]&gt;,
 ) -&gt; DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![B, C, D]&gt; {
-    dm.cluster_swap().to_dm(&amp;mut device.tdma)
+    dm.view().cluster_swap().to_dm(&amp;mut device.tdma)
 }
 <span class="boring">}</span></code></pre>
 <h4 id="chip-slice"><a class="header" href="#chip-slice">Chip Slice</a></h4>
@@ -763,7 +763,7 @@ With <code>[0, 1, 2, 3]</code>, target chip <code>t</code> keeps position <code>
     device: &amp;mut Device,
     dm: &amp;DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![B, C, D]&gt;,
 ) -&gt; DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![C, D]&gt; {
-    dm.chip_slice::&lt;m![B], m![C, D]&gt;([0, 1, 2, 3])
+    dm.view().chip_slice::&lt;m![B], m![C, D]&gt;([0, 1, 2, 3])
         .to_dm(&amp;mut device.tdma)
 }
 <span class="boring">}</span></code></pre>
@@ -791,7 +791,7 @@ With <code>[1, 0]</code>, target clusters 0 and 1 keep positions 1 and 0 of <cod
     device: &amp;mut Device,
     dm: &amp;DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![B, C, D]&gt;,
 ) -&gt; DmTensor&lt;i32, m![ChipAxis], m![ClusterAxis], m![1 # 256], m![C, D]&gt; {
-    dm.cluster_slice::&lt;m![B], m![C, D]&gt;([1, 0])
+    dm.view().cluster_slice::&lt;m![B], m![C, D]&gt;([1, 0])
         .to_dm(&amp;mut device.tdma)
 }
 <span class="boring">}</span></code></pre>
@@ -870,10 +870,10 @@ To slice separately located axes, chain one method call per axis.</p>
 As a rule of thumb, choose an <code>Element</code> mapping with aligned DM writes and long contiguous runs so the compiler can form efficient packets.
 Use a sub-context slice for one local axis, or use the <code>DmTensorView</code> chain when a slice must be fused with a shuffle or when several axes must be sliced in one DMA.</p>
 <h2 id="gather-and-scatter"><a class="header" href="#gather-and-scatter">Gather and Scatter</a></h2>
-<p>Gather reads HBM values at positions named by an index list; scatter writes HBM values at those positions.
+<p>Gather reads DRAM values at positions named by an index list; scatter writes DRAM values at those positions.
 In the examples below, <code>I</code> is the indexed axis, <code>D</code> is the domain the index is defined over, and <code>P</code> is the payload.
 The lowercase <code>d</code> and <code>p</code> are positions on <code>D</code> and <code>P</code>; <code>position[d]</code> is a position on <code>I</code>.</p>
-<p>Each row lists the operands in the order the chain takes them, starting at the HBM tensor the index addresses.</p>
+<p>Each row lists the operands in the order the chain takes them, starting at the DRAM tensor the index addresses.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -885,10 +885,48 @@ The lowercase <code>d</code> and <code>p</code> are positions on <code>D</code> 
 </tbody>
 </table>
 </div>
-<p><code>by_positions</code> takes that position directly from an SPM index.
-<code>by_byte_offsets</code> takes an HBM index whose value is the position multiplied by the byte stride of <code>I</code>.
-That offset is relative to the table or destination HBM view’s base, and must be a whole multiple of the stride.
-For <code>[I,P]</code> with <code>bf16</code> elements and <code>P = 128</code>, the stride is 256 bytes, so position 3 is byte offset 768.</p>
+<p><code>by_spm_positions</code> takes that position directly from an SPM index.
+<code>by_dram_byte_offsets</code> takes a DRAM index whose value is the position multiplied by the byte stride of <code>I</code>.
+<code>by_spm_byte_offsets</code> takes the same value from an SPM index.
+That offset is relative to the table or destination DRAM view’s base, and must be a whole multiple of the stride.
+For <code>[I,P]</code> with <code>bf16</code> elements and <code>P = 128</code>, the stride is 256 bytes, so position 3 is byte offset 768.
+The DM operand is a gather’s result or a scatter’s updates.
+A DM PE is a PE whose slices hold the DM operand.
+An index PE is a PE whose scratchpad holds entries of an SPM index.
+Each DM PE’s DMA reads its share of the index.
+The share is the entries for the DM operand on that PE’s slices.
+Each share must sit whole on one index PE of the same cluster.
+Take <code>D = 512</code> and the DM operand on <code>Slice = m![D / 2]</code>.
+A cluster’s 256 slices sit on 4 PEs, 64 slices each, so each DM PE’s share is 128 entries:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>DM PE</th><th>Slices</th><th>Share</th></tr>
+</thead>
+<tbody>
+<tr><td>0</td><td>0..64</td><td><code>D</code> in 0..128</td></tr>
+<tr><td>1</td><td>64..128</td><td><code>D</code> in 128..256</td></tr>
+<tr><td>2</td><td>128..192</td><td><code>D</code> in 256..384</td></tr>
+<tr><td>3</td><td>192..256</td><td><code>D</code> in 384..512</td></tr>
+</tbody>
+</table>
+</div>
+<p>Each cell below names the index PE that holds the share of the column’s DM PE:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>IdxPe</code></th><th><code>IdxElement</code></th><th>DM PE 0</th><th>DM PE 1</th><th>DM PE 2</th><th>DM PE 3</th><th>Result</th></tr>
+</thead>
+<tbody>
+<tr><td><code>m![1 # 4]</code></td><td><code>m![D]</code></td><td>index PE 0</td><td>index PE 0</td><td>index PE 0</td><td>index PE 0</td><td>passes</td></tr>
+<tr><td><code>m![D / 128]</code></td><td><code>m![D % 128]</code></td><td>index PE 0</td><td>index PE 1</td><td>index PE 2</td><td>index PE 3</td><td>passes</td></tr>
+<tr><td><code>m![D / 256 # 4]</code></td><td><code>m![D % 256]</code></td><td>index PE 0</td><td>index PE 0</td><td>index PE 1</td><td>index PE 1</td><td>passes</td></tr>
+<tr><td><code>m![D % 4]</code></td><td><code>m![D / 4]</code></td><td>index PEs 0-3</td><td>index PEs 0-3</td><td>index PEs 0-3</td><td>index PEs 0-3</td><td>refused</td></tr>
+</tbody>
+</table>
+</div>
+<p>Each cluster the DM operand sits on needs its list in that cluster.
+A broadcast cluster gives every cluster the list.</p>
 <p>An index is a map <code>position: D -&gt; I</code>, and the type parameters name its parts.
 The domain is what it is defined over, <code>IndexedAxis</code> is where its values land, and <code>Payload</code> rides along a position it does not touch.</p>
 <p>On a gather, <code>IndexedAxis</code> names <code>I</code> in the table and <code>Payload</code> names <code>P</code>; <code>D</code> is the index’s own mapping, so nothing declares it.
@@ -900,10 +938,12 @@ Both chains start at the tensor the index addresses, so the index has its unit b
 <tr><th>Operation</th><th>Index source</th><th>API chain</th></tr>
 </thead>
 <tbody>
-<tr><td>Gather</td><td>HBM byte offsets</td><td><code>gather::&lt;IndexedAxis, Payload&gt;().by_byte_offsets::&lt;Domain&gt;(...).to_dm(...)</code></td></tr>
-<tr><td>Gather</td><td>SPM positions</td><td><code>gather::&lt;IndexedAxis, Payload&gt;().by_positions::&lt;Domain&gt;(...).to_dm(...)</code></td></tr>
-<tr><td>Scatter</td><td>HBM byte offsets</td><td><code>scatter::&lt;IndexedAxis, Payload&gt;().by_byte_offsets::&lt;Domain&gt;(...).from_dm(...)</code></td></tr>
-<tr><td>Scatter</td><td>SPM positions</td><td><code>scatter::&lt;IndexedAxis, Payload&gt;().by_positions::&lt;Domain&gt;(...).from_dm(...)</code></td></tr>
+<tr><td>Gather</td><td>DRAM byte offsets</td><td><code>gather::&lt;IndexedAxis, Payload&gt;().by_dram_byte_offsets::&lt;Domain&gt;(...).to_dm(...)</code></td></tr>
+<tr><td>Gather</td><td>SPM byte offsets</td><td><code>gather::&lt;IndexedAxis, Payload&gt;().by_spm_byte_offsets::&lt;Domain&gt;(...).to_dm(...)</code></td></tr>
+<tr><td>Gather</td><td>SPM positions</td><td><code>gather::&lt;IndexedAxis, Payload&gt;().by_spm_positions::&lt;Domain&gt;(...).to_dm(...)</code></td></tr>
+<tr><td>Scatter</td><td>DRAM byte offsets</td><td><code>scatter::&lt;IndexedAxis, Payload&gt;().by_dram_byte_offsets::&lt;Domain&gt;(...).from_dm(...)</code></td></tr>
+<tr><td>Scatter</td><td>SPM byte offsets</td><td><code>scatter::&lt;IndexedAxis, Payload&gt;().by_spm_byte_offsets::&lt;Domain&gt;(...).from_dm(...)</code></td></tr>
+<tr><td>Scatter</td><td>SPM positions</td><td><code>scatter::&lt;IndexedAxis, Payload&gt;().by_spm_positions::&lt;Domain&gt;(...).from_dm(...)</code></td></tr>
 </tbody>
 </table>
 </div>
@@ -915,35 +955,34 @@ Both chains start at the tensor the index addresses, so the index has its unit b
 
 fn gather_minimal(
     device: &amp;mut Device,
-    table: &amp;HbmTensor&lt;bf16, m![1], m![I, P]&gt;,
-    index: &amp;HbmTensor&lt;i32, m![1], m![D]&gt;,
+    table: &amp;DramTensor&lt;bf16, m![1], m![I, P]&gt;,
+    index: &amp;DramTensor&lt;i32, m![1], m![D]&gt;,
 ) -&gt; DmTensor&lt;bf16, m![1], m![1 # 2], m![D / 2], m![D % 2, P]&gt; {
     table
         .gather::&lt;m![I], m![P]&gt;()
-        .by_byte_offsets::&lt;m![D]&gt;(index)
+        .by_dram_byte_offsets::&lt;m![D]&gt;(index.view())
         .to_dm(&amp;mut device.tdma)
 }
 
 fn scatter_minimal(
     device: &amp;mut Device,
-    updates: &amp;HbmTensor&lt;bf16, m![1], m![D, P]&gt;,
-    index: &amp;HbmTensor&lt;i32, m![1], m![D]&gt;,
-    destination: &amp;mut HbmTensor&lt;bf16, m![1], m![I, P]&gt;,
+    updates: &amp;DramTensor&lt;bf16, m![1], m![D, P]&gt;,
+    index: &amp;DramTensor&lt;i32, m![1], m![D]&gt;,
+    destination: &amp;mut DramTensor&lt;bf16, m![1], m![I, P]&gt;,
 ) {
     let updates_dm: DmTensor&lt;bf16, m![1], m![1 # 2], m![D / 2], m![D % 2, P]&gt; =
         updates.to_dm(&amp;mut device.tdma);
 
     destination
-        .view_mut()
         .scatter::&lt;m![I], m![P]&gt;()
-        .by_byte_offsets::&lt;m![D]&gt;(index.view())
+        .by_dram_byte_offsets::&lt;m![D]&gt;(index.view())
         .from_dm(&amp;mut device.tdma, updates_dm);
 }
 
 fn gather_spm(
     device: &amp;mut Device,
-    table: &amp;HbmTensor&lt;bf16, m![1], m![I, P]&gt;,
-    index: &amp;HbmTensor&lt;i32, m![1], m![CL, D]&gt;,
+    table: &amp;DramTensor&lt;bf16, m![1], m![I, P]&gt;,
+    index: &amp;DramTensor&lt;i32, m![1], m![CL, D]&gt;,
 ) -&gt; DmTensor&lt;bf16, m![1], m![CL], m![D / 2], m![D % 2, P]&gt; {
     let index_dm: DmTensor&lt;i32, m![1], m![CL], m![D / 2], m![D % 2]&gt; =
         index.to_dm(&amp;mut device.tdma);
@@ -952,15 +991,15 @@ fn gather_spm(
 
     table
         .gather::&lt;m![I], m![P]&gt;()
-        .by_positions::&lt;m![CL, D]&gt;(&amp;index_spm)
+        .by_spm_positions::&lt;m![CL, D]&gt;(&amp;index_spm)
         .to_dm(&amp;mut device.tdma)
 }
 
 fn scatter_spm(
     device: &amp;mut Device,
-    updates: &amp;HbmTensor&lt;bf16, m![1], m![D, P]&gt;,
-    index: &amp;HbmTensor&lt;i32, m![1], m![D]&gt;,
-    destination: &amp;mut HbmTensor&lt;bf16, m![1], m![I, P]&gt;,
+    updates: &amp;DramTensor&lt;bf16, m![1], m![D, P]&gt;,
+    index: &amp;DramTensor&lt;i32, m![1], m![D]&gt;,
+    destination: &amp;mut DramTensor&lt;bf16, m![1], m![I, P]&gt;,
 ) {
     let updates_dm: DmTensor&lt;bf16, m![1], m![1 # 2], m![D / 2], m![D % 2, P]&gt; =
         updates.to_dm(&amp;mut device.tdma);
@@ -970,42 +1009,39 @@ fn scatter_spm(
         index_dm.to_spm(&amp;mut device.tdma);
 
     destination
-        .view_mut()
         .scatter::&lt;m![I], m![P]&gt;()
-        .by_positions::&lt;m![D]&gt;(&amp;index_spm)
+        .by_spm_positions::&lt;m![D]&gt;(&amp;index_spm)
         .from_dm(&amp;mut device.tdma, updates_dm);
 }
 
 fn scatter_consecutive_axes(
     device: &amp;mut Device,
-    updates: &amp;HbmTensor&lt;bf16, m![1], m![D, P]&gt;,
-    index: &amp;HbmTensor&lt;i32, m![1], m![D]&gt;,
-    destination: &amp;mut HbmTensor&lt;bf16, m![1], m![I, F, P]&gt;,
+    updates: &amp;DramTensor&lt;bf16, m![1], m![D, P]&gt;,
+    index: &amp;DramTensor&lt;i32, m![1], m![D]&gt;,
+    destination: &amp;mut DramTensor&lt;bf16, m![1], m![I, F, P]&gt;,
 ) {
     let updates_dm: DmTensor&lt;bf16, m![1], m![1 # 2], m![D / 2], m![D % 2, P]&gt; =
         updates.to_dm(&amp;mut device.tdma);
 
     destination
-        .view_mut()
         .scatter::&lt;m![I, F], m![P]&gt;()
-        .by_byte_offsets::&lt;m![D]&gt;(index.view())
+        .by_dram_byte_offsets::&lt;m![D]&gt;(index.view())
         .from_dm(&amp;mut device.tdma, updates_dm);
 }
 /// The updates carry `D` in two pieces with `F` between them, so the domain `m![D]` is two runs of
 /// the updates and the payload `m![F, P]` is the other two.
 fn scatter_split_domain(
     device: &amp;mut Device,
-    updates: &amp;HbmTensor&lt;bf16, m![1], m![D, F, P]&gt;,
-    index: &amp;HbmTensor&lt;i32, m![1], m![D]&gt;,
-    destination: &amp;mut HbmTensor&lt;bf16, m![1], m![I, F, P]&gt;,
+    updates: &amp;DramTensor&lt;bf16, m![1], m![D, F, P]&gt;,
+    index: &amp;DramTensor&lt;i32, m![1], m![D]&gt;,
+    destination: &amp;mut DramTensor&lt;bf16, m![1], m![I, F, P]&gt;,
 ) {
     let updates_dm: DmTensor&lt;bf16, m![1], m![1 # 2], m![D / 2], m![F, D % 2, P]&gt; =
         updates.to_dm(&amp;mut device.tdma);
 
     destination
-        .view_mut()
         .scatter::&lt;m![I], m![F, P]&gt;()
-        .by_byte_offsets::&lt;m![D]&gt;(index.view())
+        .by_dram_byte_offsets::&lt;m![D]&gt;(index.view())
         .from_dm(&amp;mut device.tdma, updates_dm);
 }
 
@@ -1013,18 +1049,18 @@ fn scatter_split_domain(
 </span><span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">    let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">    let table = HbmTensor::&lt;bf16, m![1], m![I, P]&gt;::new();
-</span><span class="boring">    let updates = HbmTensor::&lt;bf16, m![1], m![D, P]&gt;::new();
-</span><span class="boring">    let index = HostTensor::&lt;i32, m![D]&gt;::zero().to_hbm(&amp;mut device.pdma).await?;
-</span><span class="boring">    let placed_index = HostTensor::&lt;i32, m![CL, D]&gt;::zero().to_hbm(&amp;mut device.pdma).await?;
-</span><span class="boring">    let mut destination = HbmTensor::&lt;bf16, m![1], m![I, P]&gt;::new();
-</span><span class="boring">    let mut destination_group = HbmTensor::&lt;bf16, m![1], m![I, F, P]&gt;::new();
+</span><span class="boring">    let table = DramTensor::&lt;bf16, m![1], m![I, P]&gt;::new();
+</span><span class="boring">    let updates = DramTensor::&lt;bf16, m![1], m![D, P]&gt;::new();
+</span><span class="boring">    let index = HostTensor::&lt;i32, m![D]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let placed_index = HostTensor::&lt;i32, m![CL, D]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut destination = DramTensor::&lt;bf16, m![1], m![I, P]&gt;::new();
+</span><span class="boring">    let mut destination_group = DramTensor::&lt;bf16, m![1], m![I, F, P]&gt;::new();
 </span><span class="boring">    gather_minimal(&amp;mut device, &amp;table, &amp;index);
 </span><span class="boring">    scatter_minimal(&amp;mut device, &amp;updates, &amp;index, &amp;mut destination);
 </span><span class="boring">    gather_spm(&amp;mut device, &amp;table, &amp;placed_index);
 </span><span class="boring">    scatter_spm(&amp;mut device, &amp;updates, &amp;index, &amp;mut destination);
 </span><span class="boring">    scatter_consecutive_axes(&amp;mut device, &amp;updates, &amp;index, &amp;mut destination_group);
-</span><span class="boring">    let split_updates = HbmTensor::&lt;bf16, m![1], m![D, F, P]&gt;::new();
+</span><span class="boring">    let split_updates = DramTensor::&lt;bf16, m![1], m![D, F, P]&gt;::new();
 </span><span class="boring">    scatter_split_domain(&amp;mut device, &amp;split_updates, &amp;index, &amp;mut destination_group);
 </span><span class="boring">    Ok(())
 </span><span class="boring">}</span></code></pre>
@@ -1041,27 +1077,29 @@ This one is a hardware rule: a descriptor advances the indexed axis by a single 
 The sequencer places them in the tensor the values come from or go to.
 Either may be several runs with the other between them, and either may reach across that tensor’s <code>Cluster</code>, <code>Slice</code> and <code>Element</code>.</p>
 <p>Neither list may have padding: every domain position holds a value.</p>
-<h4 id="a-gathers-domain-from-an-hbm-index"><a class="header" href="#a-gathers-domain-from-an-hbm-index">A gather’s domain, from an HBM index</a></h4>
-<p>The index is <code>HbmTensor&lt;i32, Chip, Domain&gt;</code>, which has no <code>Cluster</code> or <code>Slice</code>.
+<h4 id="a-gathers-domain-from-a-dram-index"><a class="header" href="#a-gathers-domain-from-a-dram-index">A gather’s domain, from a DRAM index</a></h4>
+<p>The index is a <code>DramTensorView&lt;i32, Chip, Domain&gt;</code>, a tile of an index tensor included, which has no <code>Cluster</code> or <code>Slice</code>.
 Its element mapping is the domain.
-<code>by_byte_offsets</code> infers <code>Domain</code> from the index and also accepts it as an annotation.
+<code>by_dram_byte_offsets</code> infers <code>Domain</code> from the index and also accepts it as an annotation.
 The annotation names the index’s own type, so it must be spelled the way the index is.</p>
 <h4 id="a-gathers-domain-from-an-spm-index"><a class="header" href="#a-gathers-domain-from-an-spm-index">A gather’s domain, from an SPM index</a></h4>
 <p>The index is <code>SpmTensor&lt;i32, Chip, IdxCluster, IdxPe, IdxElement&gt;</code>.
-Two of those compose the domain.
 <code>IdxCluster</code> contributes its named axes, in front.
-<code>IdxElement</code> contributes the list one cluster holds.
-<code>IdxPe</code> never contributes, because the list has to sit on PE 0, spelled <code>m![1 # 4]</code>.</p>
+<code>IdxPe</code> contributes its live PEs next, for byte offsets only.
+<code>IdxElement</code> contributes the list one PE holds.
+Positions never take <code>IdxPe</code>, because the core scales them on PE 0, spelled <code>m![1 # 4]</code>.</p>
 <p>No single type carries the result.
-<code>by_positions::&lt;Domain&gt;</code> declares it, and the declaration is checked.</p>
+<code>by_spm_positions::&lt;Domain&gt;</code> declares it, and the declaration is checked.</p>
 <p><code>gather_spm</code> above reads <code>SpmTensor&lt;i32, m![1], m![CL], m![1 # 4], m![D]&gt;</code>.
 <code>IdxCluster = m![CL]</code> contributes <code>CL</code>, <code>IdxPe = m![1 # 4]</code> contributes nothing, and <code>IdxElement = m![D]</code> contributes the list, so the domain is <code>m![CL, D]</code>.
-<code>IdxCluster = m![2]</code> or <code>m![1 # 2]</code> names no axis; every cluster then holds the same list and the domain is <code>m![D]</code>.</p>
+<code>IdxCluster = m![2]</code> or <code>m![1 # 2]</code> names no axis, so the domain is <code>m![D]</code>.
+<code>m![2]</code> holds the list in every cluster.
+<code>m![1 # 2]</code> holds it in cluster 0 alone, so the DM operand must sit on cluster 0 alone too.</p>
 <p>The same domain can come from a different placement.
-<code>SpmTensor&lt;i32, m![1], m![2], m![1 # 4], m![CL, D]&gt;</code> broadcasts one list to every cluster and carries <code>CL</code> in its element mapping instead, and <code>by_positions::&lt;m![CL, D]&gt;</code> is still what names it.
+<code>SpmTensor&lt;i32, m![1], m![2], m![1 # 4], m![CL, D]&gt;</code> broadcasts one list to every cluster and carries <code>CL</code> in its element mapping instead, and <code>by_spm_positions::&lt;m![CL, D]&gt;</code> is still what names it.
 The two differ in where the list sits, not in what the entries key.</p>
 <h4 id="what-a-gathers-dm-output-must-hold"><a class="header" href="#what-a-gathers-dm-output-must-hold">What a gather’s DM output must hold</a></h4>
-<p>The payload comes off the table’s <code>Element</code> alone, since an HBM tensor has no <code>Slice</code>.
+<p>The payload comes off the table’s <code>Element</code> alone, since a DRAM tensor has no <code>Slice</code>.
 The <code>to_dm</code> output is then checked over <code>Cluster</code>, <code>Slice</code> and <code>Element</code> together.
 The output only has to hold that payload once per domain position, and may split and reorder both.
 The example output splits <code>D</code> across <code>Slice = m![D / 2]</code> and <code>Element = m![D % 2, P]</code>.</p>
@@ -1094,14 +1132,14 @@ Zero is a valid byte offset when the table has a first row.</p>
 </span><span class="boring">axes![I = 612, D = 512, P = 128];
 </span>async fn gather_first_five(
     device: &amp;mut Device,
-    table: &amp;HbmTensor&lt;bf16, m![1], m![I, P]&gt;,
-    index: &amp;HbmTensor&lt;i32, m![1], m![D]&gt;,
+    table: &amp;DramTensor&lt;bf16, m![1], m![I, P]&gt;,
+    index: &amp;DramTensor&lt;i32, m![1], m![D]&gt;,
 ) -&gt; Result&lt;DmTensor&lt;bf16, m![1], m![1 # 2], m![D / 2], m![D % 2, P]&gt;, Error&gt; {
-    let valid_length = HbmScalar::&lt;i32&gt;::from_host(5, &amp;mut device.pdma).await?;
+    let valid_length = DramScalar::&lt;i32&gt;::from_host(5, &amp;mut device.pdma).await?;
     let valid_length = valid_length.to_spm(&amp;mut device.tdma);
     Ok(table
         .gather::&lt;m![I], m![P]&gt;()
-        .by_byte_offsets::&lt;m![D]&gt;(index)
+        .by_dram_byte_offsets::&lt;m![D]&gt;(index.view())
         .sparse_prefix(valid_length)
         .to_dm(&amp;mut device.tdma))
 }
@@ -1109,8 +1147,8 @@ Zero is a valid byte offset when the table has a first row.</p>
 </span><span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">    let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">    let table = HbmTensor::&lt;bf16, m![1], m![I, P]&gt;::new();
-</span><span class="boring">    let index = HostTensor::&lt;i32, m![D]&gt;::zero().to_hbm(&amp;mut device.pdma).await?;
+</span><span class="boring">    let table = DramTensor::&lt;bf16, m![1], m![I, P]&gt;::new();
+</span><span class="boring">    let index = HostTensor::&lt;i32, m![D]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
 </span><span class="boring">    gather_first_five(&amp;mut device, &amp;table, &amp;index).await?;
 </span><span class="boring">    Ok(())
 </span><span class="boring">}</span></code></pre>
@@ -1137,10 +1175,10 @@ On the default one-chip 8PE configuration:</p>
 <p>The compiled unit is not reported today.
 A build that succeeds does not say which unit it got, and the tooling to surface it is still to come.</p>
 <h2 id="pcie-dma"><a class="header" href="#pcie-dma">PCIe DMA</a></h2>
-<p>PCIe DMA (<code>Device::pdma</code>) moves tensors between host system memory and device HBM.
+<p>PCIe DMA (<code>Device::pdma</code>) moves tensors between host system memory and device DRAM.
 It is a separate physical engine from the on-chip Tensor DMA.
-PCIe DMA handles only host ↔ HBM, while Tensor DMA handles all on-chip transfers.</p>
-<p>The kernel writer calls <code>.to_hbm()</code> on a <code>HostTensor</code> (host → device) or <code>.to_host()</code> on an <code>HbmTensor</code> (device → host).
+PCIe DMA handles only host ↔ DRAM, while Tensor DMA handles all on-chip transfers.</p>
+<p>The kernel writer calls <code>.to_dram()</code> on a <code>HostTensor</code> (host → device) or <code>.to_host()</code> on a <code>DramTensor</code> (device → host).
 Both are async operations.</p>
 <pre><code class="language-rust ignore"><span class="boring">extern crate furiosa_opt_std;
 </span><span class="boring">use furiosa_opt_std::prelude::*;
@@ -1151,16 +1189,16 @@ async fn upload_and_download(device: &amp;mut Device) -&gt; Result&lt;(), Error&
     let mut rng = SmallRng::seed_from_u64(0);
     let host: HostTensor&lt;i8, m![A, B]&gt; = HostTensor::rand(&amp;mut rng);
 
-    // Host → HBM (allocator-assigned address)
-    let hbm: HbmTensor&lt;i8, m![A], m![B]&gt; = host.to_hbm(&amp;mut device.pdma).await?;
+    // Host → DRAM (allocator-assigned address)
+    let dram: DramTensor&lt;i8, m![A], m![B]&gt; = host.to_dram(&amp;mut device.pdma).await?;
 
-    // HBM → host (back to system memory)
-    let _round_tripped: HostTensor&lt;i8, m![A, B]&gt; = hbm.to_host(&amp;mut device.pdma).await?;
+    // DRAM → host (back to system memory)
+    let _round_tripped: HostTensor&lt;i8, m![A, B]&gt; = dram.to_host(&amp;mut device.pdma).await?;
 
     Ok(())
 }</code></pre>
-<p><code>HostTensor</code> carries only an <code>Element</code> mapping (host memory has no chip/cluster/slice partitioning), while the destination <code>HbmTensor</code> adds the <code>Chip</code> axis to distribute across chips.
-The destination element layout in HBM may differ from the host layout, since <code>to_hbm</code> accepts new <code>Chip</code> and <code>Element</code> type parameters.</p>
+<p><code>HostTensor</code> carries only an <code>Element</code> mapping (host memory has no chip/cluster/slice partitioning), while the destination <code>DramTensor</code> adds the <code>Chip</code> axis to distribute across chips.
+The destination element layout in DRAM may differ from the host layout, since <code>to_dram</code> accepts new <code>Chip</code> and <code>Element</code> type parameters.</p>
 <p>PCIe DMA bandwidth is 30 B/cycle, an order of magnitude slower than on-chip Tensor DMA (256 B/cycle).
 Algorithms should minimize host ↔ device traffic, uploading data once and reusing it across many on-chip operations.</p>
 

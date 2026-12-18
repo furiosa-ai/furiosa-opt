@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -238,7 +238,7 @@ A self-to-self chip route emits no inter-chip send or receive.</p>
 </table>
 </div>
 <p>These counts describe the explicit redistribution calls in the examples.
-HBM transfers and local Vector Engine work have their own dependencies but do not add chip or cluster redistribution syncs.</p>
+DRAM transfers and local Vector Engine work have their own dependencies but do not add chip or cluster redistribution syncs.</p>
 <h2 id="chip-examples"><a class="header" href="#chip-examples">Chip Examples</a></h2>
 <p>The examples use four-chip <code>A</code> and <code>B</code> axes and a 256-byte <code>[C, D]</code> payload.
 Chip and shard indices range from 0 through 3.</p>
@@ -274,10 +274,10 @@ Here, <code>in[p, s]</code> is source chip <code>p</code>’s value for shard <c
 #[device(chip = 4)]
 pub fn reduce_scatter(
     device: &amp;mut Device,
-    hbm: &amp;HbmTensor&lt;i32, m![A], m![B, C, D]&gt;,
-) -&gt; HbmTensor&lt;i32, m![A], m![C, D]&gt; {
-    let full: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![B, C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
-    reduce_scatter_dm(device, &amp;full).to_hbm(&amp;mut device.tdma)
+    dram: &amp;DramTensor&lt;i32, m![A], m![B, C, D]&gt;,
+) -&gt; DramTensor&lt;i32, m![A], m![C, D]&gt; {
+    let full: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![B, C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
+    reduce_scatter_dm(device, &amp;full).to_dram(&amp;mut device.tdma)
 }</code></pre>
 <div class="table-wrapper">
 <table>
@@ -298,9 +298,9 @@ pub fn reduce_scatter(
 One <code>to_dm()</code> moves the chip dimension into the local element shape and broadcasts that shape to every chip.</p>
 <pre><code class="language-rust ignore">/// Every chip receives every shard along `A`.
 #[device(chip = 4)]
-pub fn all_gather(device: &amp;mut Device, hbm: &amp;HbmTensor&lt;i32, m![A], m![C, D]&gt;) -&gt; HbmTensor&lt;i32, m![4], m![A, C, D]&gt; {
-    let shard: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
-    all_gather_dm::&lt;m![A], m![A, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_hbm(&amp;mut device.tdma)
+pub fn all_gather(device: &amp;mut Device, dram: &amp;DramTensor&lt;i32, m![A], m![C, D]&gt;) -&gt; DramTensor&lt;i32, m![4], m![A, C, D]&gt; {
+    let shard: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
+    all_gather_dm::&lt;m![A], m![A, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_dram(&amp;mut device.tdma)
 }</code></pre>
 <div class="table-wrapper">
 <table>
@@ -322,13 +322,13 @@ pub fn all_gather(device: &amp;mut Device, hbm: &amp;HbmTensor&lt;i32, m![A], m!
 #[device(chip = 4)]
 pub fn all_gather_after_reduce_scatter(
     device: &amp;mut Device,
-    hbm: &amp;HbmTensor&lt;i32, m![A], m![B, C, D]&gt;,
-) -&gt; HbmTensor&lt;i32, m![4], m![B, C, D]&gt; {
-    let full: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![B, C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
+    dram: &amp;DramTensor&lt;i32, m![A], m![B, C, D]&gt;,
+) -&gt; DramTensor&lt;i32, m![4], m![B, C, D]&gt; {
+    let full: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![B, C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
     let shard = reduce_scatter_dm(device, &amp;full);
     // Target chip b owns coordinate b, so changing the axis name preserves wire order.
     let shard = unsafe { shard.reshape::&lt;m![B], m![1 # 2], m![1 # 256], m![C, D]&gt;() };
-    all_gather_dm::&lt;m![B], m![B, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_hbm(&amp;mut device.tdma)
+    all_gather_dm::&lt;m![B], m![B, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_dram(&amp;mut device.tdma)
 }</code></pre>
 <p>Its final placement is the AllGather state shown above.</p>
 <h3 id="allreduce"><a class="header" href="#allreduce">AllReduce</a></h3>
@@ -337,11 +337,20 @@ The original tensor supplies the identity rotation, and three chip shuffles supp
 Adding all four rotations leaves <code>out[target] = sum_i in[i]</code> on every target chip.</p>
 <pre><code class="language-rust ignore">/// Sums four cyclic chip rotations so every chip receives the full reduction.
 #[device(chip = 4)]
-pub fn all_reduce(device: &amp;mut Device, hbm: &amp;HbmTensor&lt;i32, m![A], m![C, D]&gt;) -&gt; HbmTensor&lt;i32, m![A], m![C, D]&gt; {
-    let round0: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
-    let round1 = round0.chip_shuffle([1, 2, 3, 0]).to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
-    let round2 = round0.chip_shuffle([2, 3, 0, 1]).to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
-    let round3 = round0.chip_shuffle([3, 0, 1, 2]).to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
+pub fn all_reduce(device: &amp;mut Device, dram: &amp;DramTensor&lt;i32, m![A], m![C, D]&gt;) -&gt; DramTensor&lt;i32, m![A], m![C, D]&gt; {
+    let round0: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
+    let round1 = round0
+        .view()
+        .chip_shuffle([1, 2, 3, 0])
+        .to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
+    let round2 = round0
+        .view()
+        .chip_shuffle([2, 3, 0, 1])
+        .to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
+    let round3 = round0
+        .view()
+        .chip_shuffle([3, 0, 1, 2])
+        .to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
 
     let mut sum01 = DmTensor::new();
     let mut sum012 = DmTensor::new();
@@ -349,7 +358,7 @@ pub fn all_reduce(device: &amp;mut Device, hbm: &amp;HbmTensor&lt;i32, m![A], m!
     add_pair(device, &amp;round0, &amp;round1, &amp;mut sum01);
     add_pair(device, &amp;round2, &amp;sum01, &amp;mut sum012);
     add_pair(device, &amp;round3, &amp;sum012, &amp;mut sum);
-    sum.to_hbm(&amp;mut device.tdma)
+    sum.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <div class="table-wrapper">
 <table>
@@ -372,17 +381,23 @@ Here, <code>i</code> ranges over all source chips.</p>
 #[device(chip = 4)]
 pub fn butterfly_all_reduce(
     device: &amp;mut Device,
-    hbm: &amp;HbmTensor&lt;i32, m![A], m![C, D]&gt;,
-) -&gt; HbmTensor&lt;i32, m![A], m![C, D]&gt; {
-    let partials: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
-    let swapped = partials.chip_shuffle([1, 0, 3, 2]).to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
+    dram: &amp;DramTensor&lt;i32, m![A], m![C, D]&gt;,
+) -&gt; DramTensor&lt;i32, m![A], m![C, D]&gt; {
+    let partials: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
+    let swapped = partials
+        .view()
+        .chip_shuffle([1, 0, 3, 2])
+        .to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
     let mut first: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = DmTensor::new();
     add_pair(device, &amp;swapped, &amp;partials, &amp;mut first);
 
-    let swapped = first.chip_shuffle([2, 3, 0, 1]).to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
+    let swapped = first
+        .view()
+        .chip_shuffle([2, 3, 0, 1])
+        .to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
     let mut sum: DmTensor&lt;i32, m![A], m![1 # 2], m![1 # 256], m![C, D]&gt; = DmTensor::new();
     add_pair(device, &amp;swapped, &amp;first, &amp;mut sum);
-    sum.to_hbm(&amp;mut device.tdma)
+    sum.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <div class="table-wrapper">
 <table>
@@ -432,10 +447,10 @@ Here, <code>in[c, s]</code> is source cluster <code>c</code>’s value for shard
 #[device(chip = 1)]
 pub fn reduce_scatter(
     device: &amp;mut Device,
-    hbm: &amp;HbmTensor&lt;i32, m![1], m![A, B, C, D]&gt;,
-) -&gt; HbmTensor&lt;i32, m![1], m![A, C, D]&gt; {
-    let full: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![B, C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
-    reduce_scatter_dm(device, &amp;full).to_hbm(&amp;mut device.tdma)
+    dram: &amp;DramTensor&lt;i32, m![1], m![A, B, C, D]&gt;,
+) -&gt; DramTensor&lt;i32, m![1], m![A, C, D]&gt; {
+    let full: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![B, C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
+    reduce_scatter_dm(device, &amp;full).to_dram(&amp;mut device.tdma)
 }</code></pre>
 <div class="table-wrapper">
 <table>
@@ -453,9 +468,12 @@ pub fn reduce_scatter(
 One <code>to_dm()</code> moves the cluster dimension into the local element shape and broadcasts that shape to both clusters.</p>
 <pre><code class="language-rust ignore">/// Both clusters receive every shard along `A`.
 #[device(chip = 1)]
-pub fn all_gather(device: &amp;mut Device, hbm: &amp;HbmTensor&lt;i32, m![1], m![A, C, D]&gt;) -&gt; HbmTensor&lt;i32, m![1], m![A, C, D]&gt; {
-    let shard: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
-    all_gather_dm::&lt;m![A], m![A, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_hbm(&amp;mut device.tdma)
+pub fn all_gather(
+    device: &amp;mut Device,
+    dram: &amp;DramTensor&lt;i32, m![1], m![A, C, D]&gt;,
+) -&gt; DramTensor&lt;i32, m![1], m![A, C, D]&gt; {
+    let shard: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
+    all_gather_dm::&lt;m![A], m![A, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_dram(&amp;mut device.tdma)
 }</code></pre>
 <div class="table-wrapper">
 <table>
@@ -474,26 +492,29 @@ pub fn all_gather(device: &amp;mut Device, hbm: &amp;HbmTensor&lt;i32, m![1], m!
 #[device(chip = 1)]
 pub fn all_gather_after_reduce_scatter(
     device: &amp;mut Device,
-    hbm: &amp;HbmTensor&lt;i32, m![1], m![A, B, C, D]&gt;,
-) -&gt; HbmTensor&lt;i32, m![1], m![B, C, D]&gt; {
-    let full: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![B, C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
+    dram: &amp;DramTensor&lt;i32, m![1], m![A, B, C, D]&gt;,
+) -&gt; DramTensor&lt;i32, m![1], m![B, C, D]&gt; {
+    let full: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![B, C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
     let shard = reduce_scatter_dm(device, &amp;full);
     // Target cluster b owns coordinate b, so changing the axis name preserves wire order.
     let shard = unsafe { shard.reshape::&lt;m![1], m![B], m![1 # 256], m![C, D]&gt;() };
-    all_gather_dm::&lt;m![B], m![B, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_hbm(&amp;mut device.tdma)
+    all_gather_dm::&lt;m![B], m![B, C, D]&gt;(&amp;mut device.tdma, &amp;shard).to_dram(&amp;mut device.tdma)
 }</code></pre>
 <h3 id="allreduce-1"><a class="header" href="#allreduce-1">AllReduce</a></h3>
 <p>The input gives cluster <code>c</code> one partial <code>in[c]</code> with shape <code>[C, D]</code>.
 One cluster swap exchanges the two partials, and one addition leaves the complete reduction on both clusters.</p>
 <pre><code class="language-rust ignore">/// Adds the local and swapped cluster partials so both clusters receive the full reduction.
 #[device(chip = 1)]
-pub fn all_reduce(device: &amp;mut Device, hbm: &amp;HbmTensor&lt;i32, m![1], m![A, C, D]&gt;) -&gt; HbmTensor&lt;i32, m![1], m![A, C, D]&gt; {
-    let partials: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![C, D]&gt; = hbm.to_dm(&amp;mut device.tdma);
-    let remote = partials.cluster_swap().to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
+pub fn all_reduce(
+    device: &amp;mut Device,
+    dram: &amp;DramTensor&lt;i32, m![1], m![A, C, D]&gt;,
+) -&gt; DramTensor&lt;i32, m![1], m![A, C, D]&gt; {
+    let partials: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![C, D]&gt; = dram.to_dm(&amp;mut device.tdma);
+    let remote = partials.view().cluster_swap().to_dm::&lt;m![C, D]&gt;(&amp;mut device.tdma);
 
     let mut sum: DmTensor&lt;i32, m![1], m![A], m![1 # 256], m![C, D]&gt; = DmTensor::new();
     add_pair(device, &amp;partials, &amp;remote, &amp;mut sum);
-    sum.to_hbm(&amp;mut device.tdma)
+    sum.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <div class="table-wrapper">
 <table>
@@ -514,7 +535,7 @@ These examples use <code>m![B, C, D]</code>, whose inner <code>m![C, D]</code> r
 
                     <nav class="nav-wrapper" aria-label="Page navigation">
                         <!-- Mobile navigation buttons -->
-                            <a rel="prev" href="../computing-tensors/commit-adapter.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                            <a rel="prev" href="../computing-tensors/per-cluster.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
@@ -528,7 +549,7 @@ These examples use <code>m![B, C, D]</code>, whose inner <code>m![C, D]</code> r
             </div>
 
             <nav class="nav-wide-wrapper" aria-label="Page navigation">
-                    <a rel="prev" href="../computing-tensors/commit-adapter.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                    <a rel="prev" href="../computing-tensors/per-cluster.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 

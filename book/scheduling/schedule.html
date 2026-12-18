@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -177,14 +177,15 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="schedule"><a class="header" href="#schedule">Schedule</a></h1>
-<p>The scheduler uses contexts, source order, and memory locations to organize operations.
-It preserves dependencies and resource constraints needed for sequentially equivalent results.</p>
+<p>The scheduler uses kernel source order, including in runtime loop bodies.
+It assigns start times and memory while respecting dependencies and resource constraints.
+A DM tensor created before a runtime <code>if</code> and read inside it, or carried through a loop, keeps its memory for the whole <code>if</code> or loop; see <a href="../kernel-examples/skip-loop-bodies-at-runtime.html#create-dm-tensors-where-they-are-read">Create DM Tensors Where They Are Read</a>.</p>
 <h2 id="execution-contexts"><a class="header" href="#execution-contexts">Execution contexts</a></h2>
 <p>The public execution contexts are:</p>
 <ul>
 <li><strong>Main</strong> (<code>device.main</code>): drives the main Tensor Unit pipeline.</li>
 <li><strong>Sub</strong> (<code>device.sub</code>): drives the subset of the Tensor Unit pipeline used by operations such as register-file preloads.</li>
-<li><strong>DMA</strong> (<code>device.tdma</code>): drives tensor movement between HBM, DM, and other memory tiers.</li>
+<li><strong>DMA</strong> (<code>device.tdma</code>): drives tensor movement between DRAM, DM, and other memory tiers.</li>
 </ul>
 <p>Operations in one context are ordered.
 In the MNIST schedule, operations in different contexts overlap when they do not share a scheduling resource or violate a memory dependency.
@@ -217,11 +218,9 @@ Ideal case: main and sub access different banks, achieving total time = max(main
 </li>
 </ul>
 <h2 id="operation-order-and-dependencies"><a class="header" href="#operation-order-and-dependencies">Operation order and dependencies</a></h2>
-<p>The scheduler may order independent operations to expose overlap.
-A dependency prevents reordering when the changed order could alter a value.
-Do not infer a performance improvement from written source order.
-Inspect the emitted schedule and compare its makespan under the <a href="./tuning.html">tuning protocol</a>.</p>
-<p>Tensor Unit operations cannot consume HBM tensors directly.
+<p>Independent commands in different contexts can overlap when their resources are available.
+To check how changing the source order affects overlap, compare the emitted schedules under the <a href="./tuning.html">tuning protocol</a>.</p>
+<p>Tensor Unit operations cannot consume DRAM tensors directly.
 Data must move through the memory tiers described in <a href="../quick-start/kernel-design.html#pattern-specific-mapping-and-memory">Quick Start</a>.
 Memory locations are shared by contexts, so the scheduler must preserve these hazards:</p>
 <ul>
@@ -253,26 +252,22 @@ type Cluster = m![1 # 2];
 #[device(chip = 1)]
 pub fn forward(
     device: &amp;mut Device,
-    input: &amp;HbmTensor&lt;bf16, Chip, m![X]&gt;,
-    fc1_weight: &amp;HbmTensor&lt;bf16, Chip, m![H, X]&gt;,
-    fc1_bias: &amp;HbmTensor&lt;bf16, Chip, m![H]&gt;,
-    fc2_weight: &amp;HbmTensor&lt;bf16, Chip, m![C, H]&gt;,
-    fc2_bias: &amp;HbmTensor&lt;bf16, Chip, m![C]&gt;,
-) -&gt; HbmTensor&lt;bf16, Chip, m![C]&gt; {
+    input: &amp;DramTensor&lt;bf16, Chip, m![X]&gt;,
+    fc1_weight: &amp;DramTensor&lt;bf16, Chip, m![H, X]&gt;,
+    fc1_bias: &amp;DramTensor&lt;bf16, Chip, m![H]&gt;,
+    fc2_weight: &amp;DramTensor&lt;bf16, Chip, m![C, H]&gt;,
+    fc2_bias: &amp;DramTensor&lt;bf16, Chip, m![C]&gt;,
+) -&gt; DramTensor&lt;bf16, Chip, m![C]&gt; {
     let hidden = fc1_relu(device, input, fc1_weight, fc1_bias);
     fc2(device, hidden, fc2_weight, fc2_bias)
 }</code></pre>
 <p>Each fully connected layer computes a matrix-vector product and adds a bias.
 The first layer also applies ReLU in the same pass.</p>
-<p>The complete schedule is shown here.
-The following images zoom into its context and dependency behavior.</p>
-<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/scheduler-mnist-full-timeline.png" alt="MNIST full timeline"><span class="img-wrapper"><img src="../images/scheduler-mnist-full-timeline.png" alt="MNIST full timeline"></span></label></p>
-<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/scheduler-mnist-contexts.png" alt="MNIST timeline contexts"><span class="img-wrapper"><img src="../images/scheduler-mnist-contexts.png" alt="MNIST timeline contexts"></span></label></p>
-<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/scheduler-mnist-dma-waits-for-main.png" alt="MNIST DMA context waits for main context"><span class="img-wrapper"><img src="../images/scheduler-mnist-dma-waits-for-main.png" alt="MNIST DMA context waits for main context"></span></label></p>
-<p>In the MNIST schedule, bias preparation can precede a matrix-vector operation while a long input fetch is in flight.</p>
-<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/scheduler-mnist-reordered-operations.png" alt="MNIST timeline with reordered operations"><span class="img-wrapper"><img src="../images/scheduler-mnist-reordered-operations.png" alt="MNIST timeline with reordered operations"></span></label></p>
-<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/scheduler-mnist-input-fetch-timeline.png" alt="MNIST timeline when fetching inputs"><span class="img-wrapper"><img src="../images/scheduler-mnist-input-fetch-timeline.png" alt="MNIST timeline when fetching inputs"></span></label></p>
-<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/scheduler-mnist-memory-hierarchy.png" alt="MNIST input data moving up the memory hierarchy"><span class="img-wrapper"><img src="../images/scheduler-mnist-memory-hierarchy.png" alt="MNIST input data moving up the memory hierarchy"></span></label></p>
+<p>The fixed RLIR timeline shows the scheduled lifetimes of operations using Main, Sub, and DMA.
+Inspect the operations and their dependencies by opening the schedule JSON in the <a href="../tools/schedule-viewer.html">Schedule Viewer</a>.</p>
+<pre><code class="language-bash">cargo furiosa-opt compile -p furiosa-opt-examples --exact mnist::forward --emit schedule -o mnist.json
+</code></pre>
+<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/scheduler-mnist-fixed.png" alt="Fixed MNIST forward timeline for Main, Sub, and DMA"><span class="img-wrapper"><img src="../images/scheduler-mnist-fixed.png" alt="Fixed MNIST forward timeline for Main, Sub, and DMA"></span></label></p>
 
                     </main>
 

@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -191,41 +191,48 @@ This chapter explains the engine behavior that places operands and preserves str
 <tr><td>Elementwise operation or reduction</td><td>Vector Engine</td><td>Vector stream and reduction contracts</td></tr>
 <tr><td>Contraction such as matmul or convolution</td><td>Tensor Register File (TRF) plus Contraction Engine</td><td>TRF layout and contraction mapping</td></tr>
 <tr><td>Cross-slice redistribution or reduction</td><td>Switch Engine or Inter-Slice Reducer</td><td>Slice movement and reducer contracts</td></tr>
-<tr><td>Layout or precision change</td><td>Fetch/Commit Adapter, Cast Engine, or Transpose Engine</td><td>Adapter stage and output mapping contracts</td></tr>
+<tr><td>Layout or precision change</td><td>Fetch/Commit Adapter, Vector Engine, or Transpose Engine</td><td>Adapter stage and output mapping contracts</td></tr>
 </tbody>
 </table>
 </div>
 <h2 id="tensor-unit"><a class="header" href="#tensor-unit">Tensor Unit</a></h2>
 <p>The Tensor Unit is the on-chip compute pipeline.
-It reads tensor data from DM, transforms it through ten engines, and writes results back to DM.</p>
+It reads tensor data from DM, transforms it through the compute pipeline, and writes results back to DM.</p>
 <p>Each tensor flows through the pipeline as a stream of packets, one packet per cycle.
 The engines consume and produce these streams, reshaping the per-cycle layout and the iteration order along the way.
 The Collect Engine normalizes incoming packets to 32-byte <em>flits</em>.
 Every downstream engine operates on these flits.
-The pipeline includes Contraction, Vector, Cast, Transpose, Commit Adapter, and Commit.
-See the linked engine pages for <a href="./contraction-engine/index.html">Contraction</a>, <a href="./vector-engine/index.html">Vector</a>, <a href="./cast-engine.html">Cast</a>, <a href="./transpose-engine.html">Transpose</a>, <a href="./commit-adapter.html">Commit Adapter</a>, and <a href="../moving-tensors/commit-engine.html">Commit</a>.</p>
-<pre class="mermaid">flowchart TB
+The pipeline includes Contraction, Vector, Transpose, Commit Adapter, and Commit.
+See the linked engine pages for <a href="./contraction-engine/index.html">Contraction</a>, <a href="./vector-engine/index.html">Vector</a>, <a href="./transpose-engine.html">Transpose</a>, <a href="./commit-adapter.html">Commit Adapter</a>, and <a href="../moving-tensors/commit-engine.html">Commit</a>.</p>
+<pre class="mermaid">%%{init: {'flowchart': {'nodeSpacing': 28, 'rankSpacing': 44, 'padding': 12}}}%%
+flowchart TB
     subgraph SRAM
         DM[(DM)] &amp; TRF[(TRF)] &amp; VRF[(VRF)]
     end
 
     subgraph TU[Tensor Unit]
-        direction LR
-        FE[Fetch] --&gt; FA[Fetch Adapter] --&gt; SW[Switching] --&gt; CO[Collect] --&gt; CE[Contraction] --&gt; VE[Vector] --&gt; CA[Cast] --&gt; TR[Transpose] --&gt; CMA[Commit Adapter] --&gt; CM[Commit]
+        FE[Fetch] --&gt; FA[Fetch Adapter] --&gt; SW[Switching] --&gt; CO[Collect] --&gt; CE[Contraction] --&gt; VE
+        subgraph VE[Vector Engine]
+            direction TB
+            VC[VAU / VRU computation] --&gt; VF[Filter] --&gt; CA[Cast]
+        end
+        CA --&gt; TR[Transpose] --&gt; CMA[Commit Adapter] --&gt; CM[Commit]
     end
 
     DM --&gt; FE
     CM --&gt; DM
     CO --&gt; TRF --&gt; CE
-    CO --&gt; VRF --&gt; VE
+    CO --&gt; VRF
+    VE &lt;--&gt; VRF
 
     click FE "../moving-tensors/fetch-engine.html" "Fetch Engine"
     click FA "./fetch-adapter.html" "Fetch Adapter"
     click SW "./switch-engine.html" "Switch Engine"
     click CO "./collect-engine.html" "Collect Engine"
     click CE "./contraction-engine/index.html" "Contraction Engine"
-    click VE "./vector-engine/index.html" "Vector Engine"
-    click CA "./cast-engine.html" "Cast Engine"
+    click VC "./vector-engine/index.html#interface" "VAU / VRU computation"
+    click VF "./vector-engine/filter.html" "Filter"
+    click CA "./vector-engine/cast.html" "Cast"
     click TR "./transpose-engine.html" "Transpose Engine"
     click CMA "./commit-adapter.html" "Commit Adapter"
     click CM "../moving-tensors/commit-engine.html" "Commit Engine"
@@ -234,7 +241,7 @@ See the linked engine pages for <a href="./contraction-engine/index.html">Contra
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Engine</th><th>Function</th><th>Key Constraint</th></tr>
+<tr><th>Engine / stage</th><th>Function</th><th>Key Constraint</th></tr>
 </thead>
 <tbody>
 <tr><td><a href="../moving-tensors/fetch-engine.html">Fetch</a></td><td>Load data from DM into the pipeline</td><td>Packet must be 8-byte aligned. <code>Slice</code> is preserved unless <a href="../moving-tensors/fetch-engine.html#axis-lifting">axis lifting</a> replaces a broadcast with an axis from <code>Time</code></td></tr>
@@ -242,8 +249,7 @@ See the linked engine pages for <a href="./contraction-engine/index.html">Contra
 <tr><td><a href="./switch-engine.html">Switching</a></td><td>Move data across slices</td><td>Ring network, <code>Slice</code> can change</td></tr>
 <tr><td><a href="./collect-engine.html">Collect</a></td><td>Normalize packets to 32-byte flits</td><td>Output = exactly one flit</td></tr>
 <tr><td><a href="./contraction-engine/index.html">Contraction</a></td><td>Einsum: matmul, convolution, attention</td><td>One operand resident in TRF. The other streams</td></tr>
-<tr><td><a href="./vector-engine/index.html">Vector</a></td><td>Elementwise, binary, reduce operations</td><td>Only i32/f32 input</td></tr>
-<tr><td><a href="./cast-engine.html">Cast</a></td><td>Precision lowering with batching</td><td>Output = exactly one flit</td></tr>
+<tr><td><a href="./vector-engine/index.html">Vector</a></td><td>Elementwise, binary, reduction, filtering, and <a href="./vector-engine/cast.html">cast</a></td><td>Only i32/f32 input</td></tr>
 <tr><td><a href="./transpose-engine.html">Transpose</a></td><td>Reorder elements within a flit</td><td>Within-flit only</td></tr>
 <tr><td><a href="./commit-adapter.html">Commit Adapter</a></td><td>Per-element transforms before commit (cast, ReLU, trim)</td><td>Optional. Chained before <code>.commit()</code></td></tr>
 <tr><td><a href="../moving-tensors/commit-engine.html">Commit</a></td><td>Write results back to DM</td><td>Flit-aligned writes</td></tr>
@@ -261,6 +267,7 @@ The <a href="./vector-engine/inter-slice-reducer.html">Vector inter-slice reduce
 <p>The Contraction and Vector Engines each take one operand from the pipeline stream and the other operand from a dedicated per-slice register file.
 TRF (Tensor Register File) feeds the Contraction Engine, and VRF (Vector Register File) feeds the Vector Engine.
 The Collect Engine writes into TRF via <code>.to_trf()</code> and into VRF via <code>.to_vrf()</code>.
+The Vector Engine can also write to VRF.
 For an end-to-end example using both files, see <a href="../quick-start.html">Quick Start</a>.</p>
 <p>Fetch reads from DM and Commit writes back to DM.
 Their detailed sequencer behavior is documented in <a href="../moving-tensors/index.html">Moving Tensors</a> rather than here.</p>

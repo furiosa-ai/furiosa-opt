@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -191,7 +191,16 @@ The <code>assert_eq!</code> calls enforce hardware constraints on <code>Cluster:
     /// Runs the Fetch Sequencer.
     #[primitive(TuTensor::fetch)]
     pub fn fetch&lt;OutTime: M, OutPacket: M&gt;(self) -&gt; FetchTensor&lt;'l, T, D, Chip, Cluster, Slice, OutTime, OutPacket, B&gt; {
-        verify_fetch::&lt;Cluster, Slice, Time, Packet, OutTime, OutPacket&gt;();
+        verify_fetch(
+            FetchDimensionsInput {
+                cluster_size: Cluster::SIZE,
+                slice_size: Slice::SIZE,
+            },
+            Time::to_value(),
+            Packet::to_value(),
+            OutTime::to_value(),
+            OutPacket::to_value(),
+        );
         FetchTensor::new(self.device, self.inner.transpose(true))
     }
 }</code></pre>
@@ -364,7 +373,7 @@ Several groups may change in one lift, but an existing axis or a broadcast of 3 
 // Valid: DMA replicates `[H, V]` across `Rep`; reshape exposes `Rep` as a broadcast.
 fn named_broadcast(
     device: &amp;mut Device,
-    input: &amp;HbmTensor&lt;bf16, m![1], m![A, H, V]&gt;,
+    input: &amp;DramTensor&lt;bf16, m![1], m![A, H, V]&gt;,
 ) -&gt; DmTensor&lt;bf16, m![1], m![1 # 2], m![A, H], m![V]&gt; {
     let written: DmTensor&lt;bf16, m![1], m![1 # 2], m![A, Rep], m![H, V]&gt; =
         input.to_dm::&lt;m![1 # 2], m![A, Rep], m![H, V]&gt;(&amp;mut device.tdma);
@@ -382,7 +391,7 @@ fn named_broadcast(
 // Invalid for lifting: `G` stores different values, but reshape names it as a broadcast.
 fn without_broadcast(
     device: &amp;mut Device,
-    input: &amp;HbmTensor&lt;bf16, m![1], m![A, G, H, V]&gt;,
+    input: &amp;DramTensor&lt;bf16, m![1], m![A, G, H, V]&gt;,
 ) -&gt; DmTensor&lt;bf16, m![1], m![1 # 2], m![A, H], m![V]&gt; {
     let written: DmTensor&lt;bf16, m![1], m![1 # 2], m![A, G], m![H, V]&gt; =
         input.to_dm::&lt;m![1 # 2], m![A, G], m![H, V]&gt;(&amp;mut device.tdma);

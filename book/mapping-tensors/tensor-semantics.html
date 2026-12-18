@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -177,7 +177,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="tensor-semantics"><a class="header" href="#tensor-semantics">Tensor Semantics</a></h1>
-<p>Tensors reside in HBM, on-chip DM, or the pipeline stream, and operations transform them.
+<p>Tensors reside in DRAM, on-chip DM, or the pipeline stream, and operations transform them.
 This chapter defines their mathematical meaning: what it means for a tensor variable to <em>hold</em> a mathematical tensor, and what it means for an operation to <em>specify</em> a mathematical function.
 These definitions enable tensor-level reasoning about vISA programs: a function is correct when its output holds the right mathematical tensor, regardless of which mapping or memory tier is used.</p>
 <h2 id="tensor-holding-semantics"><a class="header" href="#tensor-holding-semantics">Tensor Holding Semantics</a></h2>
@@ -189,7 +189,7 @@ It holds tensor \(T\) when:</p>
 <li>for every buffer index <code>i</code> where <code>E::map(i) = Cell::Index(ti)</code>,</li>
 <li>the <code>i</code>-th element stores the value of \(T\) at <code>ti</code>.</li>
 </ul>
-<p><code>HbmTensor&lt;D, Chip, Element&gt;</code> extends this by splitting the single mapping into two: <code>Chip</code> maps chip indices to partial tensor indices, and <code>Element</code> maps per-chip element indices to the remaining partial indices, with each covering a disjoint subset of axes so their sum recovers the full tensor index.
+<p><code>DramTensor&lt;D, Chip, Element&gt;</code> extends this by splitting the single mapping into two: <code>Chip</code> maps chip indices to partial tensor indices, and <code>Element</code> maps per-chip element indices to the remaining partial indices, with each covering a disjoint subset of axes so their sum recovers the full tensor index.
 It holds \(T\) when:</p>
 <ul>
 <li>for every chip index <code>i</code> and element index <code>j</code> where <code>Chip::map(i) = Cell::Index(ti)</code> and <code>Element::map(j) = Cell::Index(tj)</code>,</li>
@@ -234,9 +234,9 @@ For example, the function <code>elementwise_add</code> specifies the mathematica
 // This signature specifies the mathematical contract; the engine pipeline
 // implementation is shown in the Computing Tensors chapter.
 fn elementwise_add(
-    lhs: &amp;HbmTensor&lt;bf16, m![A], m![B]&gt;,
-    rhs: &amp;HbmTensor&lt;bf16, m![A], m![B]&gt;,
-) -&gt; HbmTensor&lt;bf16, m![A], m![B]&gt; {
+    lhs: &amp;DramTensor&lt;bf16, m![A], m![B]&gt;,
+    rhs: &amp;DramTensor&lt;bf16, m![A], m![B]&gt;,
+) -&gt; DramTensor&lt;bf16, m![A], m![B]&gt; {
     // The implementation is intentionally omitted; this example states only
     // the function's tensor-level contract.
 }</code></pre>
@@ -245,7 +245,7 @@ A <em>mathematical tensor move</em> specifies \(f(T) = T\): the output holds the
 <code>.to_dm()</code> is a mathematical tensor move.
 The <code>.to_dm()</code> method, for instance, specifies \(f(T) = T\) in that:</p>
 <ul>
-<li>if <code>hbm</code> holds \(T\),</li>
+<li>if <code>dram</code> holds \(T\),</li>
 <li>the return value holds \(T\).</li>
 </ul>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![allow(unused)]
@@ -254,11 +254,11 @@ The <code>.to_dm()</code> method, for instance, specifies \(f(T) = T\) in that:<
 </span><span class="boring">use furiosa_opt_std::prelude::*;
 </span>axes![A = 8, B = 512];
 
-fn hbm_to_dm(
+fn dram_to_dm(
     device: &amp;mut Device,
-    hbm: &amp;HbmTensor&lt;bf16, m![A], m![B]&gt;,
+    dram: &amp;DramTensor&lt;bf16, m![A], m![B]&gt;,
 ) -&gt; DmTensor&lt;bf16, m![A], m![1], m![B / 2], m![B % 2]&gt; {
-    hbm.to_dm(&amp;mut device.tdma)
+    dram.to_dm(&amp;mut device.tdma)
 }
 <span class="boring">}</span></code></pre>
 

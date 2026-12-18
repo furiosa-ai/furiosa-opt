@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -183,7 +183,14 @@ These register files must be populated before their consumer engine runs.</p>
 <h2 id="tensor-register-file"><a class="header" href="#tensor-register-file">Tensor Register File</a></h2>
 <h3 id="interface"><a class="header" href="#interface">Interface</a></h3>
 <p>A <code>TrfTensor</code> is a tensor stored in the TRF:</p>
-<pre><code class="language-rust ignore"></code></pre>
+<pre><code class="language-rust ignore">/// Tensor stored in the tensor register file.
+#[primitive(TrfTensor)]
+#[derive(Debug)]
+pub struct TrfTensor&lt;D: Scalar, Chip: M, Cluster: M, Slice: M, Lane: M, Element: M, B: Backend = CurrentBackend&gt; {
+    pub(crate) inner: Tensor&lt;D, Pair&lt;Chip, Pair&lt;Cluster, Pair&lt;Slice, Pair&lt;Lane, Element&gt;&gt;&gt;&gt;, B&gt;,
+    _marker: PhantomData&lt;(D, Chip, Cluster, Slice, Lane, Element)&gt;,
+}
+</code></pre>
 <p><code>Chip</code> / <code>Cluster</code> / <code>Slice</code> pass through from the source.
 <code>Lane</code> indexes the spatial parallelism (1, 2, 4, or 8 active lanes).
 <code>Element</code> holds the per-lane layout.</p>
@@ -196,7 +203,14 @@ Where in the register file it lands is the compiler’s to decide, so the call n
     /// Stores to the tensor register file.
     #[primitive(TuTensor::to_trf)]
     pub fn to_trf&lt;Lane: M, Element: M&gt;(self) -&gt; TrfTensor&lt;D, Chip, Cluster, Slice, Lane, Element, B&gt; {
-        verify_to_trf::&lt;D, Lane, Time, Packet, Element&gt;();
+        verify_to_trf(ToTrfInput {
+            stream_lane: Lane::to_value(),
+            stream_time: Time::to_value(),
+            stream_packet: Packet::to_value(),
+            trf_element: Element::to_value(),
+            capacity: TRF_CAPACITY_BYTES,
+            element_bits: D::BITS,
+        });
         TrfTensor::new(self.inner.transpose(false))
     }
 }
@@ -213,7 +227,14 @@ impl&lt;'l, P: CanApplyToTrf, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M,
         self,
         _sub: &amp;mut TuContext&lt;{ Tu::Sub }&gt;,
     ) -&gt; TrfTensor&lt;D, Chip, Cluster, Slice, Lane, Element, B&gt; {
-        verify_to_trf::&lt;D, Lane, Time, Packet, Element&gt;();
+        verify_to_trf(ToTrfInput {
+            stream_lane: Lane::to_value(),
+            stream_time: Time::to_value(),
+            stream_packet: Packet::to_value(),
+            trf_element: Element::to_value(),
+            capacity: TRF_CAPACITY_BYTES,
+            element_bits: D::BITS,
+        });
         TrfTensor::new(self.inner.transpose(false))
     }
 }</code></pre>
@@ -302,8 +323,7 @@ fn store_pass(device: &amp;mut Device) -&gt; VrfTensor&lt;f32, m![1], m![1 # 2],
 <p>The two positions are different data paths, not two spellings of one.
 Off the <code>collect</code>, the Fetch Network hands the flits to the register file and no engine runs in between.
 Off a <code>vector_final</code>, the pass ends at the Vector Engine’s own write port, so the value that lands in the register is the one the pass computed: <code>Element2</code> flattens the <em>post-pass</em> <code>Time</code> / <code>Packet</code>, which a reduce or a widen may have reshaped along the way.</p>
-<p>That is the only way a computed value reaches the VRF, since the <a href="#from-data-memory">DM-direct</a> store and the collect-position store both read Data Memory.
-Nothing after the Vector Engine can run in the same command, so a store cannot be combined with a cast, a transpose, or a commit.</p>
+<p>Apart from a Vector Engine tag write (<code>vector_write_tag_to</code>), that is the only way a computed value reaches the VRF, since the <a href="#from-data-memory">DM-direct</a> store and the collect-position store both read Data Memory.</p>
 <h4 id="which-context-a-store-occupies"><a class="header" href="#which-context-a-store-occupies">Which context a store occupies</a></h4>
 <p>A store issued from the main context runs its write through the sub context, whichever register file it targets and whichever of the two positions above it takes, so it occupies both and takes <code>&amp;mut device.sub</code> as well.
 The scheduler reserves both contexts for the command, so no sub-context operation overlaps it.
@@ -356,10 +376,19 @@ Reads use only one bank, so they can alternate at 32-byte granularity across the
 Reads and writes then end up on different banks on successive cycles, avoiding contention even on cache misses.
 Wide reads (64 bytes) occupy both banks every cycle, so each cache miss blocks the concurrent store; narrow reads preserve half-bandwidth alternation even when the cache misses.</p>
 <h2 id="vector-register-file"><a class="header" href="#vector-register-file">Vector Register File</a></h2>
-<p>The VRF is written either from the <a href="./collect-engine.html">Collect Engine</a> or directly from Data Memory, and read by the <a href="./vector-engine/index.html">Vector Engine</a>.</p>
+<p>The VRF is written from the <a href="./collect-engine.html">Collect Engine</a>, the <a href="./vector-engine/index.html">Vector Engine</a> output, or directly from Data Memory, and read by the Vector Engine.</p>
 <h3 id="interface-1"><a class="header" href="#interface-1">Interface</a></h3>
 <p>A <code>VrfTensor</code> is a tensor stored in the VRF:</p>
-<pre><code class="language-rust ignore"></code></pre>
+<pre><code class="language-rust ignore">/// Tensor stored in the vector register file (VRF).
+#[primitive(VrfTensor)]
+#[derive(Debug, Clone)]
+pub struct VrfTensor&lt;D: VrfScalar, Chip: M, Cluster: M, Slice: M, Element: M, B: Backend = CurrentBackend&gt; {
+    pub(crate) inner: Tensor&lt;D, Pair&lt;Chip, Pair&lt;Cluster, Pair&lt;Slice, Element&gt;&gt;&gt;, B&gt;,
+    _marker: PhantomData&lt;(D, Chip, Cluster, Slice, Element)&gt;,
+}
+</code></pre>
+<p><code>VrfScalar</code> permits <code>f32</code>, <code>i32</code>, and <code>i4</code> storage; Vector Engine operand reads require <code>i32</code> or <code>f32</code>.
+An <code>i4</code> tensor, read through <code>&amp;tensor</code>, can instead supply the <a href="./vector-engine/intra-slice-chain.html#tag">tag stage</a>’s tags.</p>
 <p><code>Chip</code> / <code>Cluster</code> / <code>Slice</code> pass through from the source.
 <code>Element</code> holds the per-(slice) layout.</p>
 <p>Those three are what a Vector Engine op matches an operand against, so an operand carried under a different partition than the stream it feeds is a compile error rather than a read of another slice’s data (see <a href="./vector-engine/intra-slice-chain.html#operands">Operands</a>).
@@ -369,18 +398,38 @@ Regrouping axes and naming a broadcast distribution axis are the two forms that 
 <h4 id="from-collect-engine-1"><a class="header" href="#from-collect-engine-1">From Collect Engine</a></h4>
 <p><code>.to_vrf::&lt;Element2&gt;()</code> on <code>CollectTensor</code> stores the flits into the VRF and produces a <code>VrfTensor</code>.
 Where in the register file they land is the compiler’s to decide, so the call names no address:</p>
-<pre><code class="language-rust ignore">impl&lt;'l, P: CanApplyToVrf, D: VeScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend&gt;
+<pre><code class="language-rust ignore">impl&lt;'l, P: CanApplyToVrf, D: VrfScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend&gt;
     TuTensor&lt;'l, { Tu::Sub }, P, D, Chip, Cluster, Slice, Time, Packet, B&gt;
 {
     /// Stores to the vector register file.
     #[primitive(TuTensor::to_vrf)]
     pub fn to_vrf&lt;Element: M&gt;(self) -&gt; VrfTensor&lt;D, Chip, Cluster, Slice, Element, B&gt; {
-        verify_to_vrf::&lt;D, Time, Packet, Element&gt;();
-        VrfTensor::new(self.inner.transpose(false))
+        verify_to_vrf(ToVrfInput {
+            stream_time: Time::to_value(),
+            stream_packet: Packet::to_value(),
+            vrf_element: Element::to_value(),
+            element_bits: D::BITS,
+        });
+        let stored = VrfTensor::from_inner(self.inner.transpose(false));
+        self.tag_write.apply();
+        stored
+    }
+
+    /// Stores into an existing vector register-file tensor through its whole mutable view.
+    #[primitive(TuTensor::to_vrf_view)]
+    pub fn to_vrf_view&lt;Element: M&gt;(self, mut dst: VrfTensorViewMut&lt;'l, D, Chip, Cluster, Slice, Element, B&gt;) {
+        verify_to_vrf(ToVrfInput {
+            stream_time: Time::to_value(),
+            stream_packet: Packet::to_value(),
+            vrf_element: Element::to_value(),
+            element_bits: D::BITS,
+        });
+        dst.inner.transpose(self.inner.view(), false);
+        self.tag_write.apply();
     }
 }
 
-impl&lt;'l, P: CanApplyToVrf, D: VeScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend&gt;
+impl&lt;'l, P: CanApplyToVrf, D: VrfScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend&gt;
     TuTensor&lt;'l, { Tu::Main }, P, D, Chip, Cluster, Slice, Time, Packet, B&gt;
 {
     /// Stores to the vector register file, occupying the sub context the write runs through.
@@ -392,8 +441,32 @@ impl&lt;'l, P: CanApplyToVrf, D: VeScalar, Chip: M, Cluster: M, Slice: M, Time: 
         self,
         _sub: &amp;mut TuContext&lt;{ Tu::Sub }&gt;,
     ) -&gt; VrfTensor&lt;D, Chip, Cluster, Slice, Element, B&gt; {
-        verify_to_vrf::&lt;D, Time, Packet, Element&gt;();
-        VrfTensor::new(self.inner.transpose(false))
+        verify_to_vrf(ToVrfInput {
+            stream_time: Time::to_value(),
+            stream_packet: Packet::to_value(),
+            vrf_element: Element::to_value(),
+            element_bits: D::BITS,
+        });
+        let stored = VrfTensor::from_inner(self.inner.transpose(false));
+        self.tag_write.apply();
+        stored
+    }
+
+    /// Stores into a whole mutable VRF view, occupying the sub context for the write.
+    #[primitive(TuTensor::to_vrf_view_from_main)]
+    pub fn to_vrf_view&lt;Element: M&gt;(
+        self,
+        _sub: &amp;mut TuContext&lt;{ Tu::Sub }&gt;,
+        mut dst: VrfTensorViewMut&lt;'l, D, Chip, Cluster, Slice, Element, B&gt;,
+    ) {
+        verify_to_vrf(ToVrfInput {
+            stream_time: Time::to_value(),
+            stream_packet: Packet::to_value(),
+            vrf_element: Element::to_value(),
+            element_bits: D::BITS,
+        });
+        dst.inner.transpose(self.inner.view(), false);
+        self.tag_write.apply();
     }
 }</code></pre>
 <p><code>.to_vrf</code> flattens the streaming <code>Time</code> / <code>Packet</code> into <code>Element2</code>:</p>
@@ -421,6 +494,11 @@ fn store_vrf&lt;'l&gt;(
 </span><span class="boring">}</span></code></pre>
 <p>The store has one signature per context, and the example above takes the sub context’s.
 A store issued from the main context takes <code>device.sub</code> as an argument, because the write registers live in the sub context’s register map: see <a href="#which-context-a-store-occupies">Which context a store occupies</a>.</p>
+<p><code>.to_vrf()</code> returns a fresh tensor; <code>.to_vrf_view()</code> writes into an existing one through <code>view_mut()</code>.
+Both collect-only and vector-engine stores support <code>.to_vrf_view()</code>.
+<code>VrfTensor::new()</code> declares uninitialized device storage; write it before reading it.</p>
+<h4 id="from-vector-engine"><a class="header" href="#from-vector-engine">From Vector Engine</a></h4>
+<p>After <code>vector_final()</code>, <code>.to_vrf()</code> and <code>.to_vrf_view()</code> store Vector Engine output.</p>
 <h4 id="from-data-memory-1"><a class="header" href="#from-data-memory-1">From Data Memory</a></h4>
 <p>For completely contiguous input access (no gaps or reordering), VRF supports a <em>short command</em> (StoVRF), a compact hardware instruction that loads data from Data Memory directly into the VRF, bypassing the full Fetch → Switch → Collect → <code>to_vrf()</code> pipeline.
 The shortcut trades arbitrary-layout support for lower setup overhead.</p>

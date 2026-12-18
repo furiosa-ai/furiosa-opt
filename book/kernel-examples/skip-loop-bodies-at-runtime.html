@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -178,8 +178,9 @@
                     <main>
                         <h1 id="case-study-skip-loop-bodies-at-runtime"><a class="header" href="#case-study-skip-loop-bodies-at-runtime">Case Study: Skip Loop Bodies at Runtime</a></h1>
 <p>A kernel can use a runtime scalar to execute only the useful part of a statically bounded workload.
-The host stores the value in <code>HbmScalar&lt;T&gt;</code>, the kernel loads it into SPM with <code>to_spm</code>, and a normal <code>if</code> guards the operations that may be skipped.
-The tensor shapes and the loop’s maximum trip count remain compile-time constants.</p>
+The host stores the value in <code>DramScalar&lt;T&gt;</code>, the kernel loads it into SPM with <code>to_spm</code>, and a normal <code>if</code> guards the operations that may be skipped.
+Alternatively, a loop can end at the runtime value directly, optionally capped by <code>#[bound(MAX)]</code>.
+The tensor shapes remain compile-time constants.</p>
 <p>This pattern fits MoE expert blocks, variable-length batches, and other kernels with a known maximum amount of work and a runtime valid count.</p>
 <h2 id="guard-a-static-loop"><a class="header" href="#guard-a-static-loop">Guard a Static Loop</a></h2>
 <p>The following tested kernel copies the first <code>active_experts</code> groups and leaves the remaining output groups zero.</p>
@@ -195,12 +196,12 @@ type Cluster = m![1];
 #[device(chip = 1, pe = 1)]
 pub fn bounded_dynamic_expert_loop(
     device: &amp;mut Device,
-    input: &amp;HbmTensor&lt;i32, Chip, m![Slice, Group, Width]&gt;,
-    active_experts: &amp;HbmScalar&lt;usize&gt;,
-) -&gt; HbmTensor&lt;i32, Chip, m![Slice, Group, Width]&gt; {
+    input: &amp;DramTensor&lt;i32, Chip, m![Slice, Group, Width]&gt;,
+    active_experts: &amp;DramScalar&lt;usize&gt;,
+) -&gt; DramTensor&lt;i32, Chip, m![Slice, Group, Width]&gt; {
     let input = input.to_dm::&lt;Cluster, m![Slice], m![Group, Width]&gt;(&amp;mut device.tdma);
     let mut output = DmTensor::&lt;i32, Chip, Cluster, m![Slice], m![Group, Width]&gt;::new();
-    output.view_mut().memset(0, &amp;mut device.sub);
+    output.memset(0, &amp;mut device.sub);
 
     let active_experts = active_experts.to_spm(&amp;mut device.tdma);
     for group in 0..Group::SIZE {
@@ -219,22 +220,22 @@ pub fn bounded_dynamic_expert_loop(
         }
     }
 
-    output.to_hbm(&amp;mut device.tdma)
+    output.to_dram(&amp;mut device.tdma)
 }
 <span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">    let mut device = Device::new(bounded_dynamic_expert_loop.topology())?;
 </span><span class="boring">    let input = HostTensor::&lt;i32, m![Slice, Group, Width]&gt;::from_vec(
 </span><span class="boring">        (0..&lt;m![Slice, Group, Width]&gt;::SIZE).map(|value| value as i32),
-</span><span class="boring">    ).to_hbm(&amp;mut device.pdma).await?;
-</span><span class="boring">    let active = HbmScalar::from_host(2usize, &amp;mut device.pdma).await?;
+</span><span class="boring">    ).to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let active = DramScalar::from_host(2usize, &amp;mut device.pdma).await?;
 </span><span class="boring">    let output = launch(bounded_dynamic_expert_loop, (&amp;mut device, &amp;input, &amp;active)).await?;
 </span><span class="boring">    let output = output.to_host::&lt;m![Slice, Group, Width]&gt;(&amp;mut device.pdma).await?;
 </span><span class="boring">    assert_eq!(output.into_vec().len(), &lt;m![Slice, Group, Width]&gt;::SIZE);
 </span><span class="boring">    Ok(())
 </span><span class="boring">}</span></code></pre>
 <p>The loop always has the static bound <code>Group::SIZE</code>.
-Each iteration compares its <code>usize</code> induction variable with the <code>usize</code> value loaded from HBM.
+Each iteration compares its <code>usize</code> induction variable with the <code>usize</code> value loaded from DRAM.
 If <code>active_experts</code> is zero, every body is skipped; if it is greater than <code>Group::SIZE</code>, every body runs.
 Initialize any output region that skipped iterations must leave with a defined value, as the example does before the loop.</p>
 <p>The same guard can surround Tensor Unit computation.
@@ -252,15 +253,15 @@ type Cluster = m![1];
 #[device(chip = 1, pe = 1)]
 pub fn bounded_dynamic_matmul(
     device: &amp;mut Device,
-    activation: &amp;HbmTensor&lt;bf16, Chip, m![Slice, MatmulRed]&gt;,
-    weight: &amp;HbmTensor&lt;bf16, Chip, m![Slice, Expert, MatmulOut, MatmulRed]&gt;,
-    active_experts: &amp;HbmScalar&lt;usize&gt;,
-) -&gt; HbmTensor&lt;f32, Chip, m![Slice, Expert, MatmulOut]&gt; {
+    activation: &amp;DramTensor&lt;bf16, Chip, m![Slice, MatmulRed]&gt;,
+    weight: &amp;DramTensor&lt;bf16, Chip, m![Slice, Expert, MatmulOut, MatmulRed]&gt;,
+    active_experts: &amp;DramScalar&lt;usize&gt;,
+) -&gt; DramTensor&lt;f32, Chip, m![Slice, Expert, MatmulOut]&gt; {
     let activation: DmTensor&lt;bf16, Chip, Cluster, m![Slice], m![MatmulRed]&gt; = activation.to_dm(&amp;mut device.tdma);
     let weight: DmTensor&lt;bf16, Chip, Cluster, m![Slice], m![Expert, MatmulOut, MatmulRed]&gt; =
         weight.to_dm(&amp;mut device.tdma);
     let mut output: DmTensor&lt;f32, Chip, Cluster, m![Slice], m![Expert, MatmulOut]&gt; = DmTensor::new();
-    output.view_mut().memset(0.0, &amp;mut device.sub);
+    output.memset(0.0, &amp;mut device.sub);
 
     let active_experts = active_experts.to_spm(&amp;mut device.tdma);
     for expert in 0..Expert::SIZE {
@@ -292,18 +293,18 @@ pub fn bounded_dynamic_matmul(
                 );
         }
     }
-    output.to_hbm(&amp;mut device.tdma)
+    output.to_dram(&amp;mut device.tdma)
 }
 <span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">    let mut device = Device::new(bounded_dynamic_matmul.topology())?;
 </span><span class="boring">    let activation = HostTensor::&lt;bf16, m![Slice, MatmulRed]&gt;::from_vec(
 </span><span class="boring">        vec![bf16::from_f32(1.0); &lt;m![Slice, MatmulRed]&gt;::SIZE],
-</span><span class="boring">    ).to_hbm(&amp;mut device.pdma).await?;
+</span><span class="boring">    ).to_dram(&amp;mut device.pdma).await?;
 </span><span class="boring">    let weight = HostTensor::&lt;bf16, m![Slice, Expert, MatmulOut, MatmulRed]&gt;::from_vec(
 </span><span class="boring">        vec![bf16::from_f32(1.0); &lt;m![Slice, Expert, MatmulOut, MatmulRed]&gt;::SIZE],
-</span><span class="boring">    ).to_hbm(&amp;mut device.pdma).await?;
-</span><span class="boring">    let active = HbmScalar::from_host(2usize, &amp;mut device.pdma).await?;
+</span><span class="boring">    ).to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let active = DramScalar::from_host(2usize, &amp;mut device.pdma).await?;
 </span><span class="boring">    let output = launch(bounded_dynamic_matmul, (&amp;mut device, &amp;activation, &amp;weight, &amp;active)).await?;
 </span><span class="boring">    let output = output.to_host::&lt;m![Slice, Expert, MatmulOut]&gt;(&amp;mut device.pdma).await?;
 </span><span class="boring">    assert_eq!(output.into_vec().len(), &lt;m![Slice, Expert, MatmulOut]&gt;::SIZE);
@@ -317,54 +318,108 @@ pub fn bounded_dynamic_matmul(
 </span><span class="boring">extern crate tokio;
 </span><span class="boring">use furiosa_opt_std::prelude::*;
 </span><span class="boring">#[device]
-</span><span class="boring">fn scalar_consumer(device: &amp;mut Device, active: &amp;HbmScalar&lt;usize&gt;) {
+</span><span class="boring">fn scalar_consumer(device: &amp;mut Device, active: &amp;DramScalar&lt;usize&gt;) {
 </span><span class="boring">    let _active = active.to_spm(&amp;mut device.tdma);
 </span><span class="boring">}
 </span><span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(scalar_consumer.topology())?;
-</span>let mut active = HbmScalar::&lt;usize&gt;::from_host(0, &amp;mut device.pdma).await?;
+</span>let mut active = DramScalar::&lt;usize&gt;::from_host(0, &amp;mut device.pdma).await?;
 
-HbmScalar::from_host(3, &amp;mut device.pdma).output(&amp;mut active).await?;
+DramScalar::from_host(3, &amp;mut device.pdma).output(&amp;mut active).await?;
 launch(scalar_consumer, (&amp;mut device, &amp;active)).await?;
 <span class="boring">Ok(())
 </span><span class="boring">}</span></code></pre>
-<p><code>from_host</code> allocates one scalar value in every chip’s local HBM and writes the same value to each copy.
+<p><code>from_host</code> allocates one scalar value in every chip’s local DRAM and writes the same value to each copy.
 <code>write</code> reuses that allocation for a later launch.
 Inside the kernel, <code>to_spm(&amp;mut device.tdma)</code> stages the value into an SPM scalar visible to device scalar expressions.</p>
-<p><code>HbmScalar</code> supports <code>bool</code>, <code>i32</code>, <code>u32</code>, <code>i64</code>, <code>u64</code>, and <code>usize</code>.
+<p><code>DramScalar</code> supports <code>bool</code>, <code>i32</code>, <code>u32</code>, <code>i64</code>, <code>u64</code>, and <code>usize</code>.
 Use <code>bool</code> for a direct on/off guard and <code>usize</code> for loop bounds and tensor indices.
 The current compiler accepts <code>usize</code> runtime scalars only for a 64-bit Rust frontend target and stores them as unsigned 64-bit values.</p>
-<h2 id="use-if-not-a-runtime-loop-bound"><a class="header" href="#use-if-not-a-runtime-loop-bound">Use <code>if</code>, Not a Runtime Loop Bound</a></h2>
-<p>Runtime <code>if</code> statements are supported, including statement blocks that return no value.
-General <code>break</code> statements and runtime loop bounds are not supported in device functions.
-Write a static maximum loop with a runtime guard:</p>
+<h2 id="use-if-inside-a-static-loop"><a class="header" href="#use-if-inside-a-static-loop">Use <code>if</code> Inside a Static Loop</a></h2>
+<p>Runtime <code>if</code> statements are supported, including statement blocks that return no value. Write the
+loop over the static maximum and guard its body:</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span><span class="boring">struct Expert;
 </span><span class="boring">impl Expert { const SIZE: usize = 4; }
 </span><span class="boring">fn run_expert(_: usize) {}
-</span><span class="boring">let active_experts = 2;
+</span><span class="boring">fn run_experts(active_experts: usize) {
 </span>for expert in 0..Expert::SIZE {
     if expert &lt; active_experts {
         run_expert(expert);
     }
 }
-<span class="boring">}</span></code></pre>
-<p>The following forms are not supported:</p>
-<pre><code class="language-text">for expert in 0..active_experts {
-    run_expert(expert);
-}
-
-for expert in 0..Expert::SIZE {
+<span class="boring">}
+</span><span class="boring">}</span></code></pre>
+<p>The loop runs the static maximum number of iterations. When the condition is false, the guarded
+Tensor Unit or DMA operations do not run, but evaluating the guard and advancing the loop still
+cost time.</p>
+<p>General <code>break</code> statements are not supported in device functions:</p>
+<pre><code class="language-text">for expert in 0..Expert::SIZE {
     if expert &gt;= active_experts {
         break;
     }
     run_expert(expert);
 }
 </code></pre>
-<p>The supported form schedules the static maximum number of iterations.
-The guarded Tensor Unit or DMA operations do not run when the condition is false, but evaluating the guard and advancing the outer loop still have a runtime cost.</p>
+<h2 id="end-a-loop-at-a-runtime-value"><a class="header" href="#end-a-loop-at-a-runtime-value">End a Loop at a Runtime Value</a></h2>
+<p>Instead of writing the guard, a loop can end at the runtime value directly:</p>
+<pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(proc_macro_hygiene, register_tool, stmt_expr_attributes)]
+</span><span class="boring">#![register_tool(furiosa_opt)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">extern crate tokio;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span><span class="boring">fn run_expert(_: usize) {}
+</span><span class="boring">#[device]
+</span><span class="boring">fn example(device: &amp;mut Device, active_experts: &amp;DramScalar&lt;usize&gt;) {
+</span><span class="boring">    let active_experts = active_experts.to_spm(&amp;mut device.tdma);
+</span>for expert in 0..active_experts {
+    run_expert(expert);
+}
+<span class="boring">}
+</span><span class="boring">#[tokio::main]
+</span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">    let mut device = Device::new(example.topology())?;
+</span><span class="boring">    let active_experts = DramScalar::from_host(2usize, &amp;mut device.pdma).await?;
+</span><span class="boring">    launch(example, (&amp;mut device, &amp;active_experts)).await?;
+</span><span class="boring">
+</span><span class="boring">    Ok(())
+</span><span class="boring">}</span></code></pre>
+<p>On the device, the body runs exactly <code>active_experts</code> times, and a negative end of a signed loop
+runs it zero times.</p>
+<h2 id="bound-a-runtime-loop-end"><a class="header" href="#bound-a-runtime-loop-end">Bound a Runtime Loop End</a></h2>
+<p><code>#[bound(MAX)]</code> declares a compile-time maximum of the runtime end:</p>
+<pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(proc_macro_hygiene, register_tool, stmt_expr_attributes)]
+</span><span class="boring">#![register_tool(furiosa_opt)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">extern crate tokio;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span><span class="boring">axes![Expert = 4];
+</span><span class="boring">fn run_expert(_: usize) {}
+</span><span class="boring">#[device]
+</span><span class="boring">fn example(device: &amp;mut Device, active_experts: &amp;DramScalar&lt;usize&gt;) {
+</span><span class="boring">    let active_experts = active_experts.to_spm(&amp;mut device.tdma);
+</span>#[bound(Expert::SIZE)]
+for expert in 0..active_experts {
+    run_expert(expert);
+}
+<span class="boring">}
+</span><span class="boring">#[tokio::main]
+</span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">    let mut device = Device::new(example.topology())?;
+</span><span class="boring">    let active_experts = DramScalar::from_host(2usize, &amp;mut device.pdma).await?;
+</span><span class="boring">    launch(example, (&amp;mut device, &amp;active_experts)).await?;
+</span><span class="boring">
+</span><span class="boring">    Ok(())
+</span><span class="boring">}</span></code></pre>
+<p>On the device, the body runs as many times as the end says, as without the bound. Keep the end
+at or below <code>MAX</code>: above it, the device runs the body only <code>MAX</code> times, and the CPU backend panics
+once the index reaches <code>MAX</code>.</p>
+<p><code>MAX</code> is a <code>usize</code> constant expression of at least 1 and may use generic parameters, such as
+<code>#[bound(Tile::SIZE)]</code> in a helper generic over <code>Tile</code>. It must fit the loop index type, so an
+<code>i32</code> loop takes at most <code>i32::MAX</code>. If the end is known at compile time, it must equal <code>MAX</code>, and the
+loop runs exactly that many times.</p>
 <h2 id="unroll-a-small-maximum"><a class="header" href="#unroll-a-small-maximum">Unroll a Small Maximum</a></h2>
 <p><code>#[unroll]</code> may be applied when the maximum trip count is a small compile-time constant:</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool, stmt_expr_attributes)]
@@ -379,12 +434,12 @@ type Cluster = m![1];
 #[device(chip = 1, pe = 1)]
 pub fn unrolled_bounded_dynamic_expert_loop(
     device: &amp;mut Device,
-    input: &amp;HbmTensor&lt;i32, Chip, m![Slice, Group, Width]&gt;,
-    active_experts: &amp;HbmScalar&lt;usize&gt;,
-) -&gt; HbmTensor&lt;i32, Chip, m![Slice, Group, Width]&gt; {
+    input: &amp;DramTensor&lt;i32, Chip, m![Slice, Group, Width]&gt;,
+    active_experts: &amp;DramScalar&lt;usize&gt;,
+) -&gt; DramTensor&lt;i32, Chip, m![Slice, Group, Width]&gt; {
     let input = input.to_dm::&lt;Cluster, m![Slice], m![Group, Width]&gt;(&amp;mut device.tdma);
     let mut output = DmTensor::&lt;i32, Chip, Cluster, m![Slice], m![Group, Width]&gt;::new();
-    output.view_mut().memset(0, &amp;mut device.sub);
+    output.memset(0, &amp;mut device.sub);
 
     let active_experts = active_experts.to_spm(&amp;mut device.tdma);
     #[unroll]
@@ -404,15 +459,15 @@ pub fn unrolled_bounded_dynamic_expert_loop(
         }
     }
 
-    output.to_hbm(&amp;mut device.tdma)
+    output.to_dram(&amp;mut device.tdma)
 }
 <span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">    let mut device = Device::new(unrolled_bounded_dynamic_expert_loop.topology())?;
 </span><span class="boring">    let input = HostTensor::&lt;i32, m![Slice, Group, Width]&gt;::from_vec(
 </span><span class="boring">        (0..&lt;m![Slice, Group, Width]&gt;::SIZE).map(|value| value as i32),
-</span><span class="boring">    ).to_hbm(&amp;mut device.pdma).await?;
-</span><span class="boring">    let active = HbmScalar::from_host(2usize, &amp;mut device.pdma).await?;
+</span><span class="boring">    ).to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let active = DramScalar::from_host(2usize, &amp;mut device.pdma).await?;
 </span><span class="boring">    let output = launch(unrolled_bounded_dynamic_expert_loop, (&amp;mut device, &amp;input, &amp;active)).await?;
 </span><span class="boring">    let output = output.to_host::&lt;m![Slice, Group, Width]&gt;(&amp;mut device.pdma).await?;
 </span><span class="boring">    assert_eq!(output.into_vec().len(), &lt;m![Slice, Group, Width]&gt;::SIZE);
@@ -433,6 +488,217 @@ level that should be expanded in a nested loop.</p>
 four-group loop is a reasonable candidate while a 1,024-expert loop should normally remain rolled.
 Compare both forms when the trade-off is unclear.
 See <a href="../scheduling/tuning.html#unroll-a-loop">Unroll a loop</a> for the general scheduling trade-offs.</p>
+<h2 id="create-dm-tensors-where-they-are-read"><a class="header" href="#create-dm-tensors-where-they-are-read">Create DM Tensors Where They Are Read</a></h2>
+<p>The compiler does not use the fact that only one arm of a runtime <code>if</code> runs, or that a loop-carried
+tensor is unused during part of a trip:</p>
+<ul>
+<li>A DM tensor created before an <code>if</code> and read inside it keeps its memory until the <code>if</code> ends, even
+in an arm that has already read it for the last time. Reordering the arms does not change this.</li>
+<li>A DM tensor carried through a loop keeps its memory for the whole loop.</li>
+</ul>
+<p>If another large tensor needs DM in that range, compilation can fail with a message such as
+<code>Insufficient resources for T35 := Dma.DtoS(T2)</code>, which names neither the tensor nor the branch or
+loop that holds the memory.</p>
+<p>In the examples below, <code>kept</code>, <code>other</code>, and <code>next</code> are DRAM inputs, the <code>out</code> tensors are DRAM
+outputs, and <code>flag</code> and <code>trips</code> are runtime scalars. <code>Held</code> takes 288 KiB per slice, so two of them
+do not fit in the 512 KiB of a slice:</p>
+<pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool)]
+</span><span class="boring">#![register_tool(furiosa_opt)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![E = 73728];
+type Held = DmTensor&lt;i32, m![1], m![1 # 2], m![1 # 256], m![E]&gt;;
+<span class="boring">fn main() {}</span></code></pre>
+<h3 id="load-a-tensor-inside-each-arm-that-reads-it"><a class="header" href="#load-a-tensor-inside-each-arm-that-reads-it">Load a tensor inside each arm that reads it</a></h3>
+<p><code>held</code> is read in both arms, so it keeps its memory until the <code>if</code> ends and <code>scratch</code> does not fit:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool, stmt_expr_attributes)]
+</span><span class="boring">#![register_tool(furiosa_opt)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">extern crate tokio;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span><span class="boring">axes![E = 73728];
+</span><span class="boring">type Held = DmTensor&lt;i32, m![1], m![1 # 2], m![1 # 256], m![E]&gt;;
+</span><span class="boring">type Row = DramTensor&lt;i32, m![1], m![E]&gt;;
+</span><span class="boring">#[device]
+</span><span class="boring">fn example(
+</span><span class="boring">    device: &amp;mut Device,
+</span><span class="boring">    flag: &amp;DramScalar&lt;i32&gt;,
+</span><span class="boring">    kept: &amp;Row,
+</span><span class="boring">    other: &amp;Row,
+</span><span class="boring">    out_kept: &amp;mut Row,
+</span><span class="boring">    out_other: &amp;mut Row,
+</span><span class="boring">) {
+</span><span class="boring">    let flag = flag.to_spm(&amp;mut device.tdma);
+</span>// Fails: Insufficient resources
+let held: Held = kept.to_dm(&amp;mut device.tdma);
+if flag != 0 {
+    held.view().to_dram_view(&amp;mut device.tdma, out_kept.view_mut()); // last read in this arm
+    let scratch: Held = other.to_dm(&amp;mut device.tdma);
+    scratch.view().to_dram_view(&amp;mut device.tdma, out_other.view_mut());
+} else {
+    held.view().to_dram_view(&amp;mut device.tdma, out_other.view_mut());
+}
+<span class="boring">}
+</span><span class="boring">#[tokio::main]
+</span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">    let mut device = Device::new(example.topology())?;
+</span><span class="boring">    let flag = DramScalar::from_host(1i32, &amp;mut device.pdma).await?;
+</span><span class="boring">    let input: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out_kept: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out_other: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    launch(example, (&amp;mut device, &amp;flag, &amp;input, &amp;input, &amp;mut out_kept, &amp;mut out_other)).await?;
+</span><span class="boring">    Ok(())
+</span><span class="boring">}</span></code></pre>
+<p>Create the tensor inside each arm that reads it instead:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool, stmt_expr_attributes)]
+</span><span class="boring">#![register_tool(furiosa_opt)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">extern crate tokio;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span><span class="boring">axes![E = 73728];
+</span><span class="boring">type Held = DmTensor&lt;i32, m![1], m![1 # 2], m![1 # 256], m![E]&gt;;
+</span><span class="boring">type Row = DramTensor&lt;i32, m![1], m![E]&gt;;
+</span><span class="boring">#[device]
+</span><span class="boring">fn example(
+</span><span class="boring">    device: &amp;mut Device,
+</span><span class="boring">    flag: &amp;DramScalar&lt;i32&gt;,
+</span><span class="boring">    kept: &amp;Row,
+</span><span class="boring">    other: &amp;Row,
+</span><span class="boring">    out_kept: &amp;mut Row,
+</span><span class="boring">    out_other: &amp;mut Row,
+</span><span class="boring">) {
+</span><span class="boring">    let flag = flag.to_spm(&amp;mut device.tdma);
+</span>if flag != 0 {
+    let held: Held = kept.to_dm(&amp;mut device.tdma);
+    held.view().to_dram_view(&amp;mut device.tdma, out_kept.view_mut());
+    let scratch: Held = other.to_dm(&amp;mut device.tdma);
+    scratch.view().to_dram_view(&amp;mut device.tdma, out_other.view_mut());
+} else {
+    let held: Held = kept.to_dm(&amp;mut device.tdma);
+    held.view().to_dram_view(&amp;mut device.tdma, out_other.view_mut());
+}
+<span class="boring">}
+</span><span class="boring">#[tokio::main]
+</span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">    let mut device = Device::new(example.topology())?;
+</span><span class="boring">    let flag = DramScalar::from_host(1i32, &amp;mut device.pdma).await?;
+</span><span class="boring">    let input: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out_kept: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out_other: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    launch(example, (&amp;mut device, &amp;flag, &amp;input, &amp;input, &amp;mut out_kept, &amp;mut out_other)).await?;
+</span><span class="boring">    Ok(())
+</span><span class="boring">}</span></code></pre>
+<p>The load appears in both arms, but only one arm runs, so the kernel still issues one DMA. The same
+holds for an <code>if</code> without <code>else</code>. The rewrite applies when the tensor is not read after the <code>if</code>,
+its source does not change before the arm, and the condition is not computed from it.</p>
+<h3 id="reuse-or-reload-loop-carried-state"><a class="header" href="#reuse-or-reload-loop-carried-state">Reuse or reload loop-carried state</a></h3>
+<p><code>state</code> is not read between its store to <code>out</code> and its next assignment, but it keeps its memory for
+the whole loop:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool, stmt_expr_attributes)]
+</span><span class="boring">#![register_tool(furiosa_opt)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">extern crate tokio;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span><span class="boring">axes![E = 73728];
+</span><span class="boring">type Held = DmTensor&lt;i32, m![1], m![1 # 2], m![1 # 256], m![E]&gt;;
+</span><span class="boring">type Row = DramTensor&lt;i32, m![1], m![E]&gt;;
+</span><span class="boring">#[device]
+</span><span class="boring">fn example(
+</span><span class="boring">    device: &amp;mut Device,
+</span><span class="boring">    trips: &amp;DramScalar&lt;usize&gt;,
+</span><span class="boring">    flag: &amp;DramScalar&lt;i32&gt;,
+</span><span class="boring">    kept: &amp;Row,
+</span><span class="boring">    next: &amp;Row,
+</span><span class="boring">    other: &amp;Row,
+</span><span class="boring">    out: &amp;mut Row,
+</span><span class="boring">    out_other: &amp;mut Row,
+</span><span class="boring">) {
+</span><span class="boring">    let trips = trips.to_spm(&amp;mut device.tdma);
+</span><span class="boring">    let flag = flag.to_spm(&amp;mut device.tdma);
+</span>// Fails: Insufficient resources
+let mut state: Held = kept.to_dm(&amp;mut device.tdma);
+#[bound(2)]
+for _ in 0..trips {
+    state.view().to_dram_view(&amp;mut device.tdma, out.view_mut());
+    if flag != 0 {
+        let scratch: Held = other.to_dm(&amp;mut device.tdma);
+        scratch.view().to_dram_view(&amp;mut device.tdma, out_other.view_mut());
+    }
+    state = next.to_dm(&amp;mut device.tdma);
+}
+<span class="boring">}
+</span><span class="boring">#[tokio::main]
+</span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">    let mut device = Device::new(example.topology())?;
+</span><span class="boring">    let trips = DramScalar::from_host(2usize, &amp;mut device.pdma).await?;
+</span><span class="boring">    let flag = DramScalar::from_host(1i32, &amp;mut device.pdma).await?;
+</span><span class="boring">    let input: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out_other: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let args = (&amp;mut device, &amp;trips, &amp;flag, &amp;input, &amp;input, &amp;input, &amp;mut out, &amp;mut out_other);
+</span><span class="boring">    launch(example, args).await?;
+</span><span class="boring">    Ok(())
+</span><span class="boring">}</span></code></pre>
+<p>Writing the next state in place with <code>next.view().to_dm_view(&amp;mut device.tdma, state.view_mut())</code>
+fails the same way. One of these rewrites makes the loop fit:</p>
+<ul>
+<li>
+<p>Use the state’s buffer as the scratch while the state is not needed. This adds no DMA, but needs
+the scratch to have the state’s type, or a reshape of the buffer otherwise:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool, stmt_expr_attributes)]
+</span><span class="boring">#![register_tool(furiosa_opt)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">extern crate tokio;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span><span class="boring">axes![E = 73728];
+</span><span class="boring">type Held = DmTensor&lt;i32, m![1], m![1 # 2], m![1 # 256], m![E]&gt;;
+</span><span class="boring">type Row = DramTensor&lt;i32, m![1], m![E]&gt;;
+</span><span class="boring">#[device]
+</span><span class="boring">fn example(
+</span><span class="boring">    device: &amp;mut Device,
+</span><span class="boring">    trips: &amp;DramScalar&lt;usize&gt;,
+</span><span class="boring">    flag: &amp;DramScalar&lt;i32&gt;,
+</span><span class="boring">    kept: &amp;Row,
+</span><span class="boring">    next: &amp;Row,
+</span><span class="boring">    other: &amp;Row,
+</span><span class="boring">    out: &amp;mut Row,
+</span><span class="boring">    out_other: &amp;mut Row,
+</span><span class="boring">) {
+</span><span class="boring">    let trips = trips.to_spm(&amp;mut device.tdma);
+</span><span class="boring">    let flag = flag.to_spm(&amp;mut device.tdma);
+</span><span class="boring">    let mut state: Held = kept.to_dm(&amp;mut device.tdma);
+</span><span class="boring">    #[bound(2)]
+</span><span class="boring">    for _ in 0..trips {
+</span><span class="boring">        state.view().to_dram_view(&amp;mut device.tdma, out.view_mut());
+</span>if flag != 0 {
+    other.view().to_dm_view(&amp;mut device.tdma, state.view_mut());
+    state.view().to_dram_view(&amp;mut device.tdma, out_other.view_mut());
+}
+next.view().to_dm_view(&amp;mut device.tdma, state.view_mut());
+<span class="boring">}
+</span><span class="boring">}
+</span><span class="boring">#[tokio::main]
+</span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">    let mut device = Device::new(example.topology())?;
+</span><span class="boring">    let trips = DramScalar::from_host(2usize, &amp;mut device.pdma).await?;
+</span><span class="boring">    let flag = DramScalar::from_host(1i32, &amp;mut device.pdma).await?;
+</span><span class="boring">    let input: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let mut out_other: Row = HostTensor::&lt;i32, m![E]&gt;::zero().to_dram(&amp;mut device.pdma).await?;
+</span><span class="boring">    let args = (&amp;mut device, &amp;trips, &amp;flag, &amp;input, &amp;input, &amp;input, &amp;mut out, &amp;mut out_other);
+</span><span class="boring">    launch(example, args).await?;
+</span><span class="boring">    Ok(())
+</span><span class="boring">}</span></code></pre>
+</li>
+<li>
+<p>If the next state is already in DRAM, load it at the start of each trip instead of carrying it,
+and peel the first trip if it loads from a different source. This adds no DMA either.</p>
+</li>
+<li>
+<p>Otherwise, carry the state in DRAM: store it at the end of each trip and load it at the start of
+the next. This adds one state-sized store and load per trip.</p>
+</li>
+</ul>
 
                     </main>
 

@@ -37,10 +37,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-369b31d2.js"></script>
+        <script src="../../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -177,20 +177,22 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="vector-engine"><a class="header" href="#vector-engine">Vector Engine</a></h1>
-<p>The Vector Engine performs elementwise computation and reduction.
+<p>The Vector Engine performs elementwise computation, reduction, filtering, and output casts.
 Examples include activations (GELU, SiLU), normalizations (softmax, layer norm), binary operations, and intra- and inter-slice reductions.</p>
 <p>The engine accepts only 32-bit types, <code>i32</code> and <code>f32</code>.
 An upstream <a href="../contraction-engine/index.html">Contraction Engine</a> widens types automatically (<code>bf16</code> products accumulate in <code>f32</code>, <code>i8</code> products in <code>i32</code>).
 When that engine is bypassed, the <a href="../fetch-adapter.html#type-casting">Fetch Adapter</a> must widen the input via its type-cast adapter.</p>
 <h2 id="interface"><a class="header" href="#interface">Interface</a></h2>
 <p>In a single Tensor Unit invocation, the Vector Engine portion is the method chain from <code>vector_init()</code> to <code>vector_final()</code>.
-The engine has two sub-pieces: the <a href="./intra-slice-chain.html">Intra-Slice Chain</a> (elementwise / binary / per-slice reduce stages) and the <a href="./inter-slice-reducer.html">Inter-Slice Reducer</a> (reduces across the 256 slices in a cluster).
-Between <code>vector_init()</code> and <code>vector_final()</code>, the chain alone, the reducer alone, or both can run.
-When both run, the order is <code>IntraFirst</code> (chain then reducer) or <code>InterFirst</code> (reducer then chain).</p>
+The computation stages have two parts: the <a href="./intra-slice-chain.html">Intra-Slice Chain</a> (elementwise / binary / per-slice reduce stages) and the <a href="./inter-slice-reducer.html">Inter-Slice Reducer</a> (reduces across the 256 slices in a cluster).
+Between <code>vector_init()</code> and <code>vector_final()</code>, the chain alone, the reducer alone, or both can run, followed by an optional filter and cast.
+When both run, the order is <code>IntraFirst</code> (chain then reducer) or <code>InterFirst</code> (reducer then chain).
+Both computation blocks can be skipped when only an output cast is needed.</p>
 <p>The intra-slice chain is entered via <code>vector_intra_slice_tag()</code>, or <code>vector_intra_slice_unzip()</code> when the input carries a 2-way grouping axis to split into two parallel streams (see <a href="./intra-slice-chain.html#pair-mode">Pair Mode</a>).
 Either entry point fires right after <code>vector_init()</code> or on the inter-slice reducer’s output.
 The inter-slice reducer is entered via <code>vector_inter_slice_reduce()</code>, either right after <code>vector_init()</code> or from a <a href="./intra-slice-chain.html#transitioning-to-the-inter-slice-reducer">compatible intra-slice stage</a>.
 For stage-by-stage API coverage, see <a href="./intra-slice-chain.html">Intra-Slice Chain</a> and <a href="./inter-slice-reducer.html">Inter-Slice Reducer</a>.</p>
+<p>For the output-stage APIs, see <a href="./filter.html">Filter</a> and <a href="./cast.html">Cast</a>.</p>
 <p>The signatures below cover the <code>vector_init()</code>-side entry methods only.
 The same method names (<code>vector_intra_slice_tag</code>, <code>vector_inter_slice_reduce</code>) also exist on chain and reducer tensors for the chain↔reducer transitions; those are documented in the child pages.</p>
 <pre><code class="language-rust ignore">impl&lt;'l, const T: Tu, P: CanApplyVectorInit, D: VeScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M&gt;
@@ -208,11 +210,12 @@ impl&lt;'l, const T: Tu, D: VeScalar, Chip: M, Cluster: M, Slice: M, Time: M, Pa
 {
     /// Enters VE intra-slice pipeline (single stream).
     #[primitive(VectorInitTensor::vector_intra_slice_tag)]
+    #[track_caller]
     pub fn vector_intra_slice_tag(
         self,
-        branch: TagMode&lt;D&gt;,
-    ) -&gt; VectorBranchTensor&lt;'l, T, D, Chip, Cluster, Slice, Time, Packet, Fresh, { VeOrder::IntraFirst }&gt; {
-        VectorBranchTensor::new(self.device, self.inner, branch)
+        tag: impl TagSource&lt;D, Chip, Cluster, Slice, Time, Packet&gt; + 'l,
+    ) -&gt; VectorTagTensor&lt;'l, T, D, Chip, Cluster, Slice, Time, Packet, Fresh, { VeOrder::IntraFirst }&gt; {
+        VectorTagTensor::new(self.device, self.inner, tag)
     }
 
     /// Enters VE intra-slice pipeline (two-group / unzip).
@@ -236,9 +239,99 @@ impl&lt;'l, const T: Tu, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M&gt;
     ) -&gt; VectorInterSliceReduceTensor&lt;'l, T, i32, Chip, Cluster, OutSlice, OutTime, Packet, { VeOrder::InterFirst }&gt;
     {
         let reduced = self.inner.reduce(op.reduce_fn(), op.identity(), true);
-        create_inter_slice_reduce_tensor(self.device, reduced)
+        create_inter_slice_reduce_tensor(self.device, reduced, PendingTagWrite::none())
     }
 }</code></pre>
+<h2 id="output-stages"><a class="header" href="#output-stages">Output stages</a></h2>
+<p>The Intra-Slice Chain and Inter-Slice Reducer are the computation blocks.
+Filter and Cast are output stages: they sit outside both computation blocks and can follow either one.
+Where a component sits in the engine and what its operations span are different properties:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Component</th><th>Role</th><th>Operation scope</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="./intra-slice-chain.html">Intra-Slice Chain</a></td><td>Computation block</td><td>Elementwise operations and reductions within each slice</td></tr>
+<tr><td><a href="./inter-slice-reducer.html">Inter-Slice Reducer</a></td><td>Computation block</td><td>Reduction across slices</td></tr>
+<tr><td><a href="./filter.html">Filter</a></td><td>Output stage</td><td>Selection and packing independently within each slice</td></tr>
+<tr><td><a href="./cast.html">Cast</a></td><td>Output stage</td><td>Conversion of each emitted packet</td></tr>
+</tbody>
+</table>
+</div>
+<p>A computation block does not have to run every stage before entering an output stage.
+The method chain selects a compatible exit point and skips the remaining computation stages.
+The supported output paths are:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Current position</th><th>Available next steps</th></tr>
+</thead>
+<tbody>
+<tr><td>Immediately after <code>vector_init()</code></td><td>Cast</td></tr>
+<tr><td>Compatible 8-way intra-slice stage</td><td>Filter, Cast, or <code>vector_final()</code></td></tr>
+<tr><td>Inter-Slice Reducer output</td><td>Filter, Cast, or <code>vector_final()</code></td></tr>
+<tr><td>Filter output</td><td>Cast or <code>vector_final()</code></td></tr>
+<tr><td>Cast output</td><td><code>vector_final()</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Filter requires the <code>Standalone</code> context; the ordinary cast and finalization paths also accept the merged result of pair mode.
+Once a stream enters Filter or Cast, it cannot return to either computation block.</p>
+<p>When both blocks run, the output stages read the result of the second block, whichever order the two ran in.
+The two functions below run the blocks in opposite orders and end with the same filter and cast.
+Each sums over <code>B</code> across slices, keeps the even packet positions, and casts them to <code>i16</code>:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![A = 8, B = 8, F = 8, E4 = 4];
+
+// IntraFirst: ReLU in each slice, then the sum across slices.
+fn chain_then_reducer&lt;'l&gt;(
+    input: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![A, B], m![1], m![F]&gt;,
+) -&gt; VectorFinalTensor&lt;'l, { Tu::Main }, i16, m![1], m![1], m![A, 1 # 8], m![1], m![E4 # 16]&gt; {
+    input.vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_clip(ClipBinaryOpI32::Max, 0)
+        .vector_inter_slice_reduce::&lt;m![A, 1 # 8], m![1]&gt;(InterSliceReduceOpI32::AddSat)
+        .vector_filter_by_bitmap::&lt;0b0101_0101, m![1], m![E4 # 8]&gt;()
+        .vector_cast::&lt;i16, m![E4 # 16]&gt;()
+        .vector_final()
+}
+
+// InterFirst: the sum across slices, then a bias in each slice.
+fn reducer_then_chain&lt;'l&gt;(
+    input: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![A, B], m![1], m![F]&gt;,
+) -&gt; VectorFinalTensor&lt;'l, { Tu::Main }, i16, m![1], m![1], m![A, 1 # 8], m![1], m![E4 # 16]&gt; {
+    input.vector_init()
+        .vector_inter_slice_reduce::&lt;m![A, 1 # 8], m![1]&gt;(InterSliceReduceOpI32::AddSat)
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_fxp(FxpBinaryOp::AddFxp, 100)
+        .vector_filter_by_bitmap::&lt;0b0101_0101, m![1], m![E4 # 8]&gt;()
+        .vector_cast::&lt;i16, m![E4 # 16]&gt;()
+        .vector_final()
+}
+<span class="boring">}</span></code></pre>
+<p>A computation block can also be cut short.
+Here filtering follows Logic without running the later intra-slice stages:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, F = 8, J = 2];
+
+fn filter_after_logic&lt;'l&gt;(
+    input: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![S], m![1], m![F]&gt;,
+) -&gt; VectorFinalTensor&lt;'l, { Tu::Main }, i8, m![1], m![1], m![S], m![1], m![J # 32]&gt; {
+    input.vector_init().vector_intra_slice_tag(TagMode::Zero)
+        .vector_logic(LogicBinaryOpI32::BitAnd, 0x7f)
+        .vector_filter_by_bitmap::&lt;0b0000_1001, m![1], m![J # 8]&gt;()
+        .vector_cast::&lt;i8, m![J # 32]&gt;().vector_final()
+}
+<span class="boring">}</span></code></pre>
 <h2 id="examples"><a class="header" href="#examples">Examples</a></h2>
 <p>A few representative examples follow to give a feel for what a Vector Engine call looks like, with the full API tour deferred to the child pages <a href="./intra-slice-chain.html">Intra-Slice Chain</a> and <a href="./inter-slice-reducer.html">Inter-Slice Reducer</a>.</p>
 <h3 id="relu-activation"><a class="header" href="#relu-activation">ReLU Activation</a></h3>

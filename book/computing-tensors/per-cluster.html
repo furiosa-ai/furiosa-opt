@@ -3,7 +3,7 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>Cast Engine - Programming Tensor Contraction Processors</title>
+        <title>Per Cluster - Programming Tensor Contraction Processors</title>
 
 
         <!-- Custom HTML head -->
@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -176,101 +176,156 @@
 
                 <div id="mdbook-content" class="content">
                     <main>
-                        <h1 id="cast-engine"><a class="header" href="#cast-engine">Cast Engine</a></h1>
-<p>The Cast Engine narrows <code>f32</code>/<code>i32</code> pipeline results to lower-precision types (e.g., <code>bf16</code>) before the <a href="../moving-tensors/commit-engine.html">Commit Engine</a> writes them to DM, reducing storage cost.</p>
+                        <h1 id="per-cluster"><a class="header" href="#per-cluster">Per Cluster</a></h1>
+<p><code>Device::per_cluster</code> runs the same body in every cluster on every chip in the device.
+The closure reads and writes data for its current chip and cluster, so values can differ between chips and clusters.
+The body is an <code>Fn</code> closure: it shares no mutable state between chips and clusters.
+Tensor results leave through <code>args</code>, and the body returns scalar results.</p>
 <h2 id="interface"><a class="header" href="#interface">Interface</a></h2>
-<p><code>CollectTensor</code>, <code>ContractTensor</code>, and <code>VectorFinalTensor</code> all expose <code>.cast()</code> with the same semantics.</p>
-<pre><code class="language-rust ignore">//
-// The Cast Engine accepts only `VeScalar` inputs (hardware constraint), so the
-// bound lives on the impl rather than on a wider trait.
-impl&lt;'l, const T: Tu, P: CanApplyCast, D: VeScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend&gt;
-    TuTensor&lt;'l, T, P, D, Chip, Cluster, Slice, Time, Packet, B&gt;
-{
-    /// Casts each element to type `OutD` and pads the output packet back to one
-    /// 32-byte flit.
-    #[primitive(TuTensor::cast)]
-    pub fn cast&lt;OutD: Scalar, OutPacket: M&gt;(self) -&gt; CastTensor&lt;'l, T, OutD, Chip, Cluster, Slice, Time, OutPacket, B&gt;
-    where
-        D: CastEngineCast&lt;OutD&gt;,
-    {
-        verify_cast::&lt;D, OutD, Packet, OutPacket&gt;();
-        CastTensor::new(self.device, self.inner.map(|v| v.cast()).transpose(false))
-    }
-}</code></pre>
-<p><code>.cast::&lt;OutD, OutPacket&gt;()</code> converts each element to type <code>OutD</code> and pads the output back to one 32-byte flit.
-The kernel writer chooses <code>OutD</code> (the target type) and <code>OutPacket</code> (the output element layout).
-The compiler derives the rest.</p>
-<p>Although the Cast Engine is not a <a href="../mapping-tensors/tensor-semantics.html#mathematical-tensor-move">mathematical tensor move</a>, it preserves the tensor’s shape and only changes the element type.
-All dimensions pass through unchanged, except for the <code>Packet</code> layout, which repads so the output still fits one 32-byte flit.</p>
-<p>The example below casts an 8-element <code>i32</code> packet (8 × 4 = 32 bytes) to <code>i8</code>.
-After the cast, the 8 elements occupy 8 bytes, so <code>A # 32</code> pads the output back to 32 bytes:</p>
-<pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(adt_const_params)]
-</span><span class="boring">extern crate furiosa_opt_std;
-</span><span class="boring">use furiosa_opt_std::prelude::*;
-</span>axes![B = 4, A = 8];
-
-fn cast_i32_to_i8&lt;'l, const T: Tu&gt;(
-    input: CollectTensor&lt;'l, T, i32, m![1], m![1 # 2], m![1 # 256], m![B], m![A]&gt;,
-) -&gt; CastTensor&lt;'l, T, i8, m![1], m![1 # 2], m![1 # 256], m![B], m![A # 32]&gt; {
-    input.cast()
-}
-<span class="boring">
-</span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
-</span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">
-</span><span class="boring">let c: CollectTensor&lt;'_, _, i32, m![1], m![1 # 2], m![1 # 256], m![B], m![A]&gt; = CollectTensor::new(&amp;mut device.main, Tensor::zero());
-</span><span class="boring">let _o = cast_i32_to_i8(c);
-</span><span class="boring">
-</span><span class="boring">Ok(())
-</span><span class="boring">}</span></code></pre>
-<p>The input data may not fill 32 bytes.
-The example below casts an <code>i32</code> input where 4 data elements are padded to 8 (<code>A # 8</code>, 32 bytes) into an <code>i8</code> output where the same 4 elements are padded to 32 (<code>A # 32</code>, also 32 bytes):</p>
-<pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(adt_const_params)]
-</span><span class="boring">extern crate furiosa_opt_std;
-</span><span class="boring">use furiosa_opt_std::prelude::*;
-</span>axes![A = 4];
-
-fn cast_padded&lt;'l, const T: Tu&gt;(
-    input: CollectTensor&lt;'l, T, i32, m![1], m![1 # 2], m![1 # 256], m![1], m![A # 8]&gt;,
-) -&gt; CastTensor&lt;'l, T, i8, m![1], m![1 # 2], m![1 # 256], m![1], m![A # 32]&gt; {
-    input.cast()
-}
-<span class="boring">
-</span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
-</span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
-</span><span class="boring">
-</span><span class="boring">let c: CollectTensor&lt;'_, _, i32, m![1], m![1 # 2], m![1 # 256], m![1], m![A # 8]&gt; = CollectTensor::new(&amp;mut device.main, Tensor::zero());
-</span><span class="boring">let _o = cast_padded(c);
-</span><span class="boring">
-</span><span class="boring">Ok(())
-</span><span class="boring">}</span></code></pre>
-<h2 id="supported-casts"><a class="header" href="#supported-casts">Supported Casts</a></h2>
-<p>Each input is a 32-byte flit.
-The supported source types are <code>f32</code> and <code>i32</code>, each with specific target types:</p>
+<pre><code class="language-rust ignore">    pub fn per_cluster&lt;A: PerCluster, P, R: LocalResult&lt;P&gt;&gt;(
+        &amp;mut self,
+        mut args: A,
+        body: impl for&lt;'c&gt; Fn(&amp;mut ClusterContext&lt;'_, B&gt;, &lt;A::Family as LocalFamily&gt;::Local&lt;'c&gt;) -&gt; R,
+    ) -&gt; R::Collected {</code></pre>
+<p><code>args</code> accepts an SPM argument or a tuple of up to four SPM arguments.
+The closure receives a <code>ClusterContext</code> and the arguments projected to its current chip and cluster.
+<code>ClusterContext</code> has no methods yet.
+Per-cluster engine control will be reached through it.</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Input Type (<code>D</code>)</th><th>Supported Output Types (<code>OutD</code>)</th></tr>
+<tr><th>Argument</th><th>Closure receives</th></tr>
 </thead>
 <tbody>
-<tr><td><code>i32</code></td><td><code>i4</code>, <code>i8</code>, <code>i16</code></td></tr>
-<tr><td><code>f32</code></td><td><code>f8e5m2</code>, <code>f8e4m3</code>, <code>bf16</code></td></tr>
+<tr><td><code>&amp;SpmTensor&lt;D, Chip, Cluster, Pe, Element&gt;</code></td><td><code>SpmTensorLocalRef</code>, with read access to the current cluster’s scratchpad data</td></tr>
+<tr><td><code>&amp;mut SpmTensor&lt;D, Chip, Cluster, Pe, Element&gt;</code></td><td><code>SpmTensorLocalMut</code>, with read and write access to the current cluster’s scratchpad data</td></tr>
+<tr><td><code>&amp;SpmScalar&lt;D, Chip, Cluster&gt;</code></td><td><code>D</code>, the scalar value for the current chip and cluster</td></tr>
 </tbody>
 </table>
 </div>
-<h2 id="performance"><a class="header" href="#performance">Performance</a></h2>
-<p>The Cast Engine is never the pipeline bottleneck: it processes one flit per cycle regardless of how much of the flit carries valid data.
-The downstream <a href="../moving-tensors/commit-engine.html">Commit Engine</a> aggregates under-utilized flits into dense DM writes, so no DM bandwidth is wasted.</p>
+<p><code>SpmScalar</code> represents one value per active cluster on each chip, as described in <a href="../mapping-tensors/spatial-temporal-dimensions.html#spatial-dimensions">Spatial and Temporal Dimensions</a>.
+A plain scalar of type <code>D</code> can be captured by the closure and has the same value across all chips and clusters.
+Tensor access must go through <code>args</code>; DRAM and DM tensors are not supported as arguments.</p>
+<p>The value the body returns is collected across chips and clusters.
+The destination type names the <code>Chip</code> and <code>Cluster</code> mappings of each collected scalar.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Body returns</th><th><code>per_cluster</code> returns</th></tr>
+</thead>
+<tbody>
+<tr><td><code>()</code></td><td><code>()</code></td></tr>
+<tr><td><code>D</code></td><td><code>SpmScalar&lt;D, Chip, Cluster&gt;</code></td></tr>
+<tr><td>a tuple of up to four <code>D</code> values</td><td>a tuple of <code>SpmScalar</code>s, each with its own <code>Chip</code> and <code>Cluster</code></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="examples"><a class="header" href="#examples">Examples</a></h2>
+<h3 id="element-wise-computation"><a class="header" href="#element-wise-computation">Element-Wise Computation</a></h3>
+<p>The example below subtracts <code>offset</code> from each source element and writes the result to a separate tensor.
+<code>source</code> and <code>result</code> each hold four <code>i32</code> elements per cluster on PE 0, with the same <code>Chip</code> and <code>Cluster</code> mappings.
+<code>offset</code> is a plain scalar captured by the closure.</p>
+<pre class="playground"><code class="language-rust edition2024"><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![C = 2, E = 4];
+type Values = SpmTensor&lt;i32, m![1], m![C], m![1 # 4], m![E]&gt;;
+
+fn subtract_into(device: &amp;mut Device, source: &amp;Values, result: &amp;mut Values, offset: i32) {
+    device.per_cluster((source, result), |_, (source, mut result)| {
+        for i in 0..result.len() {
+            result.set(i, source.get(i) - offset);
+        }
+    });
+}
+<span class="boring">
+</span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
+</span><span class="boring">let source = Values::zero();
+</span><span class="boring">let mut result = Values::zero();
+</span><span class="boring">subtract_into(&amp;mut device, &amp;source, &amp;mut result, 2);
+</span><span class="boring">Ok(())
+</span><span class="boring">}</span></code></pre>
+<h3 id="per-cluster-scalar"><a class="header" href="#per-cluster-scalar">Per-Cluster Scalar</a></h3>
+<p><code>SpmTensor::get()</code> reads the same element position in each active cluster on each chip and returns an <code>SpmScalar</code>.
+In the example below, <code>base</code> has type <code>SpmScalar&lt;i32, m![1], m![C]&gt;</code> outside the closure and type <code>i32</code> inside it.
+The local tensor’s <code>get()</code> also returns <code>i32</code>, so each iteration reads a value before writing the result back to the same element position:</p>
+<pre class="playground"><code class="language-rust edition2024"><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![C = 2, E = 4];
+type Values = SpmTensor&lt;i32, m![1], m![C], m![1 # 4], m![E]&gt;;
+
+fn subtract_local_base(device: &amp;mut Device, values: &amp;mut Values) {
+    let base: SpmScalar&lt;i32, m![1], m![C]&gt; = values.get(0u32);
+    device.per_cluster((&amp;base, values), |_, (base, mut values)| {
+        for i in 0..values.len() {
+            let current: i32 = values.get(i);
+            values.set(i, current - base);
+        }
+    });
+}
+<span class="boring">
+</span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
+</span><span class="boring">let mut values = Values::zero();
+</span><span class="boring">subtract_local_base(&amp;mut device, &amp;mut values);
+</span><span class="boring">Ok(())
+</span><span class="boring">}</span></code></pre>
+<h3 id="returned-scalar"><a class="header" href="#returned-scalar">Returned Scalar</a></h3>
+<p>The example below returns the sum of two elements from each cluster and writes it back in a second call.
+<code>total</code> holds one sum per cluster because its <code>Cluster</code> mapping is <code>m![C]</code>.</p>
+<pre class="playground"><code class="language-rust edition2024"><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![C = 2, E = 4];
+type Values = SpmTensor&lt;i32, m![1], m![C], m![1 # 4], m![E]&gt;;
+
+fn sum_into_last(device: &amp;mut Device, values: &amp;mut Values) {
+    let total: SpmScalar&lt;i32, m![1], m![C]&gt; =
+        device.per_cluster(&amp;*values, |_, values| values.get(1) + values.get(2));
+    device.per_cluster((&amp;total, values), |_, (total, mut values)| {
+        values.set(3, total);
+    });
+}
+<span class="boring">
+</span><span class="boring">fn main() -&gt; Result&lt;(), Error&gt; {
+</span><span class="boring">let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
+</span><span class="boring">let mut values = Values::zero();
+</span><span class="boring">sum_into_last(&amp;mut device, &amp;mut values);
+</span><span class="boring">Ok(())
+</span><span class="boring">}</span></code></pre>
+<h2 id="constraints"><a class="header" href="#constraints">Constraints</a></h2>
+<ul>
+<li><strong>Chip and Cluster</strong>: The host derives the iteration bounds from <code>Device::num_chip()</code> and <code>Device::num_cluster()</code>, the chip count and the number of clusters per chip.
+It invokes the closure for every chip and cluster within these bounds, including indices marked as padding by an argument’s mapping.
+Every argument’s <code>Chip::SIZE</code> and <code>Cluster::SIZE</code> must match the device’s chip count and number of clusters per chip.</li>
+<li><strong>Broadcast outputs</strong>: A <code>Chip</code> or <code>Cluster</code> mapping that broadcasts declares one value shared by every chip or cluster.
+A body that writes to such an argument, or returns into such a scalar, must produce the same value on each of them.
+The host does not check this.
+<code>SpmScalar::uniform_value()</code> checks it on the host when it reads the value.</li>
+<li><strong>PE placement</strong>: The closure runs on PE 0, so each tensor argument must have exactly one active PE at position 0.
+On a four-PE cluster, use <code>Pe = m![1 # 4]</code>.</li>
+<li><strong>Element indices</strong>: <code>get()</code> and <code>set()</code> address physical positions within the current cluster’s scratchpad data, including padding.
+<code>len()</code> returns <code>Element::SIZE</code>, and every index must be non-negative and less than <code>len()</code>.
+The <code>Element</code> mapping contributes only its size: an index is not an axis coordinate.</li>
+<li><strong>Control flow</strong>: The body uses the same compilation rules as the enclosing device function.
+Element indices can be runtime values, and <code>for</code> loops must start at zero.
+A run of scalar computations and SPM <code>get</code>/<code>set</code> executes on each cluster’s core as one program, so its branch conditions and loop ends may differ between chips and clusters.
+Elsewhere, a branch that executes statements needs a condition with the same value across chips and clusters.
+Selecting between already-computed scalar values, including <code>min</code> and <code>max</code>, can use a condition that differs between chips and clusters.
+Runtime <code>panic!</code> and <code>assert!</code> are not yet supported, including the assertion emitted by <code>clamp</code>.</li>
+<li><strong>Engine access</strong>: The closure currently supports scalar scratchpad computations only.
+Issue DMA and Tensor Unit operations outside <code>per_cluster</code>, in the enclosing <code>#[device]</code> function.
+Per-cluster Tensor Unit control is planned.</li>
+</ul>
 
                     </main>
 
                     <nav class="nav-wrapper" aria-label="Page navigation">
                         <!-- Mobile navigation buttons -->
-                            <a rel="prev" href="../computing-tensors/vector-engine/inter-slice-reducer.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                            <a rel="prev" href="../computing-tensors/commit-adapter.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="../computing-tensors/transpose-engine.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="../kernel-examples/chip-cluster-reduce.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -280,11 +335,11 @@ The downstream <a href="../moving-tensors/commit-engine.html">Commit Engine</a> 
             </div>
 
             <nav class="nav-wide-wrapper" aria-label="Page navigation">
-                    <a rel="prev" href="../computing-tensors/vector-engine/inter-slice-reducer.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                    <a rel="prev" href="../computing-tensors/commit-adapter.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="../computing-tensors/transpose-engine.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="../kernel-examples/chip-cluster-reduce.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>

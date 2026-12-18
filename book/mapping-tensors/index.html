@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,7 +189,7 @@ Read the result categories defined in <a href="#position-cell-summary">Position 
 <tr><th>Dimension</th><th>Type</th><th>Defined in</th><th>Reduced in</th></tr>
 </thead>
 <tbody>
-<tr><td><code>Chip</code></td><td>Spatial</td><td><a href="./spatial-temporal-dimensions.html#spatial-dimensions">HBM, DM</a>, <a href="./spatial-temporal-dimensions.html#temporal-dimension">Stream</a></td><td><a href="../moving-tensors/dma-engine.html">DMA</a> + <a href="../computing-tensors/vector-engine/index.html">Vector</a></td></tr>
+<tr><td><code>Chip</code></td><td>Spatial</td><td><a href="./spatial-temporal-dimensions.html#spatial-dimensions">DRAM, DM</a>, <a href="./spatial-temporal-dimensions.html#temporal-dimension">Stream</a></td><td><a href="../moving-tensors/dma-engine.html">DMA</a> + <a href="../computing-tensors/vector-engine/index.html">Vector</a></td></tr>
 <tr><td><code>Cluster</code></td><td>Spatial</td><td><a href="./spatial-temporal-dimensions.html#spatial-dimensions">DM</a>, <a href="./spatial-temporal-dimensions.html#temporal-dimension">Stream</a></td><td><a href="../moving-tensors/dma-engine.html">DMA</a> + <a href="../computing-tensors/vector-engine/index.html">Vector</a></td></tr>
 <tr><td><code>Slice</code></td><td>Spatial</td><td><a href="./spatial-temporal-dimensions.html#spatial-dimensions">DM</a>, <a href="./spatial-temporal-dimensions.html#temporal-dimension">Stream</a></td><td><a href="../computing-tensors/vector-engine/index.html">Vector</a></td></tr>
 <tr><td><code>Lane</code></td><td>Spatial</td><td><a href="./spatial-temporal-dimensions.html#spatial-dimensions">TRF</a></td><td><a href="../computing-tensors/contraction-engine/index.html">Contraction</a></td></tr>
@@ -325,7 +325,7 @@ After identifying the <code>Cell</code>, use <a href="./mapping-expressions.html
 <h2 id="representation-and-distribution"><a class="header" href="#representation-and-distribution">Representation and Distribution</a></h2>
 <h3 id="physical-representations"><a class="header" href="#physical-representations">Physical Representations</a></h3>
 <p>Storage and stream tensors split one mapping across hardware dimensions.
-An HBM representation may distribute channels across chips.
+A DRAM representation may distribute channels across chips.
 A DM representation may repartition those channels across slices.
 A stream representation may put the remaining dimensions in <code>Time</code> and <code>Packet</code>.
 <a href="./spatial-temporal-dimensions.html">Spatial and Temporal Dimensions</a> follows one NCHW tensor through those representations with a concrete coordinate trace.</p>

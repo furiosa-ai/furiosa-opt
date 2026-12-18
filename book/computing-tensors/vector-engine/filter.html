@@ -1,0 +1,624 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Filter - Programming Tensor Contraction Processors</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+        <!-- MathJax -->
+        <script async src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.1/MathJax.js?config=TeX-AMS-MML_HTMLorMML"></script>
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../../searchindex-456542ac.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../../toc-b3408339.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Programming Tensor Contraction Processors</h1>
+
+                    <div class="right-buttons">
+                        <a href="../../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="filter"><a class="header" href="#filter">Filter</a></h1>
+<p>The Vector Engine’s Filter stage packs selected elements into eight-element packets within each slice, preserving their input order.
+Choose a tag filter to select by a condition computed in the Intra-Slice Chain, or a bitmap filter to select the same positions in every input packet.</p>
+<h2 id="interface"><a class="header" href="#interface">Interface</a></h2>
+<pre><code class="language-rust ignore">    pub fn vector_filter_by_tag&lt;Time2: M, Packet2: M&gt;(
+        self,
+        guard: TagGuard,
+    ) -&gt; VectorFilterTensor&lt;'l, T, D, Chip, Cluster, Slice, Time2, Packet2, CurrentBackend, TagFiltered&gt;
+    where
+        S: stage::CarriesTag,
+    {
+
+    pub fn vector_filter_by_bitmap&lt;const BITMAP: u8, Time2: M, Packet2: M&gt;(
+        self,
+    ) -&gt; VectorFilterTensor&lt;'l, T, D, Chip, Cluster, Slice, Time2, Packet2&gt; {</code></pre>
+<ul>
+<li><code>Time2</code> describes how output elements are arranged across packets in a slice.</li>
+<li><code>Packet2</code> describes how output elements are arranged within each packet.</li>
+<li><code>Time2::SIZE</code> is the packet capacity per slice.
+For example, an output with two eight-element packets has <code>Time2::SIZE = 2</code> and <code>Packet2::SIZE = 8</code>.</li>
+<li>The stream’s <em>time extent</em> tells you how many packets each slice carries, starting at packet 0.</li>
+</ul>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Method</th><th>What it selects</th><th>Where to call it</th><th>Output time extent</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="#filter-by-tag"><code>vector_filter_by_tag(guard)</code></a></td><td>Elements that pass the tag test <code>guard</code></td><td>Intra-Slice Chain after tagging</td><td><code>TagFiltered</code>. The packet count is determined at runtime for each slice.</td></tr>
+<tr><td><a href="#filter-by-bitmap"><code>vector_filter_by_bitmap::&lt;BITMAP, _, _&gt;()</code></a></td><td>Positions whose bits are <code>1</code> in <code>BITMAP</code></td><td>Intra-Slice Chain or Inter-Slice Reducer output</td><td><code>FixedPackets</code> (the default). Each slice emits exactly <code>Time2::SIZE</code> packets.</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>Both filters require <code>Packet::SIZE</code> and <code>Packet2::SIZE</code> to be 8.</li>
+<li>In the Intra-Slice Chain, both filters require the <code>Standalone</code> context entered by <code>vector_intra_slice_tag()</code>.
+The preceding stage must be Tag, Logic Cluster, Fxp Cluster, FxpToFp Conversion, Widen, FpToFxp Conversion, or Clip Cluster. See <a href="./intra-slice-chain.html#stages">Intra-Slice Chain stages</a>.</li>
+<li>The Inter-Slice Reducer sets all tag bits to <code>0</code>.
+To filter by tag after the reducer, set new tags on its output with <code>vector_intra_slice_tag()</code>.</li>
+</ul>
+<p><a id="select-by-tag"></a></p>
+<h2 id="filter-by-tag"><a class="header" href="#filter-by-tag">Filter by tag</a></h2>
+<p>A tag is a four-bit value that <code>vector_intra_slice_tag()</code> assigns to each input element.
+The <code>TagGuard</code> passed to <code>vector_filter_by_tag()</code> specifies which tag values to keep.
+An element whose tag passes the test is a <em>survivor</em>.
+Output position <code>k</code> of a slice holds its <code>k</code>-th survivor, not the input element at position <code>k</code>.
+The output therefore names its positions with new axes, and an output that reuses an axis of the input <code>Time</code> or <code>Packet</code> is rejected.
+The example keeps the nonnegative elements in each slice in three steps.</p>
+<ol>
+<li>Put <code>Cmp::Less(0)</code> first in <code>TagMode::Comparison</code> to set tag bit 0 to <code>1</code> for negative values and <code>0</code> otherwise.</li>
+<li>With <code>TagGuard::matches()</code>, <code>BitReq::Zero</code> requires tag bit 0 to be <code>0</code>, and the three <code>BitReq::Ignore</code> entries accept either value for the other bits.
+Pass that guard to <code>vector_filter_by_tag()</code>.</li>
+<li>Call <code>vector_final()</code> to exit the Vector Engine, then <code>commit_trim::&lt;m![P]&gt;()</code> to keep all eight positions of each packet for the write.
+Call <code>commit_view()</code> to write to an existing tensor in Data Memory (DM).</li>
+</ol>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, K = 32, T4 = 4, P = 8];
+
+fn keep_nonnegative&lt;'l&gt;(
+    input: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![S], m![K / 8], m![K % 8]&gt;,
+    output: DmTensorViewMut&lt;'l, i32, m![1], m![1], m![S], m![T4, P]&gt;,
+) {
+    input
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Comparison([
+            Cmp::Less(0), Cmp::False, Cmp::False, Cmp::False,
+        ]))
+        .vector_filter_by_tag::&lt;m![T4], m![P]&gt;(TagGuard::matches([
+            BitReq::Zero, BitReq::Ignore, BitReq::Ignore, BitReq::Ignore,
+        ]))
+        .vector_final()
+        .commit_trim::&lt;m![P]&gt;()
+        .commit_view(output);
+}
+<span class="boring">}</span></code></pre>
+<h3 id="packets-emitted-and-written"><a class="header" href="#packets-emitted-and-written">Packets emitted and written</a></h3>
+<p>The table shows one input slice to <code>keep_nonnegative()</code> and its destination slice after <code>commit_view()</code>.
+Both slices hold four packets of eight elements, and the destination starts with <code>99</code> in every position.</p>
+<p>| Packet index | Input packet | Destination packet after <code>commit_view()</code> |
+| — | — | — | — |
+| 0 | <code>[-2, 4, -1, 7, -3, -4, -5, -6]</code> | <code>[4, 7, 8, 9, 10, 11, 12, 13]</code> |
+| 1 | <code>[8, 9, 10, 11, 12, 13, 14, -1]</code> | <code>[14, 0, 0, 0, 0, 0, 0, 0]</code> |
+| 2 and 3 (each) | <code>[-1, -1, -1, -1, -1, -1, -1, -1]</code> | <code>[99, 99, 99, 99, 99, 99, 99, 99]</code> |</p>
+<p>The nine survivors fill packet 0 and the first position of packet 1.
+The filter fills the rest of packet 1 with zeros, and <code>commit_view()</code> leaves packets 2 and 3 at their initial value of <code>99</code>.
+See <a href="../../moving-tensors/commit-engine.html#writing-a-tag-filtered-stream">Writing a tag-filtered stream</a> for an example that initializes the destination first.</p>
+<p>For <code>n</code> survivors in one slice, the packet counts are as follows.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Quantity per slice</th><th>Packet count</th></tr>
+</thead>
+<tbody>
+<tr><td>Emitted by <code>vector_filter_by_tag()</code></td><td>\(\lceil n / 8 \rceil\)</td></tr>
+<tr><td>Written by <code>commit_view()</code> on hardware</td><td>\(\min(\lceil n / 8 \rceil, \text{Time2::SIZE})\)</td></tr>
+</tbody>
+</table>
+</div>
+<p>If <code>n</code> is zero, the destination slice keeps all of its previous values.</p>
+<h3 id="select-values-using-a-separate-condition"><a class="header" href="#select-values-using-a-separate-condition">Select values using a separate condition</a></h3>
+<p>For each position <code>i</code>, the filter keeps <code>values[i]</code> if <code>condition[i]</code> is zero or positive.
+The table shows the first two positions of one slice.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Position <code>i</code></th><th><code>condition[i]</code></th><th>Tag bit 0</th><th><code>values[i]</code></th><th>Filter result</th></tr>
+</thead>
+<tbody>
+<tr><td>0</td><td><code>-1</code></td><td><code>1</code></td><td><code>7</code></td><td>Drop <code>7</code></td></tr>
+<tr><td>1</td><td><code>0</code></td><td><code>0</code></td><td><code>5</code></td><td>Keep <code>5</code></td></tr>
+</tbody>
+</table>
+</div>
+<ol>
+<li><code>vector_intra_slice_tag()</code> sets tag bit 0 to <code>1</code> where <code>condition[i] &lt; 0</code> and to <code>0</code> elsewhere.</li>
+<li><code>vector_logic(LogicBinaryOpI32::BitAnd, 0)</code> replaces each stream value with <code>0</code>.
+<code>vector_fxp(FxpBinaryOp::AddFxp, values)</code> then adds <code>values[i]</code> to that zero.
+Both calls preserve the tag from step 1.</li>
+<li><code>vector_filter_by_tag()</code> keeps the stream values whose tag bit 0 is <code>0</code>.</li>
+</ol>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, F = 8, P = 8];
+
+fn select_values&lt;'l&gt;(
+    condition: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![S], m![1], m![F]&gt;,
+    values: VrfTensorView&lt;'l, i32, m![1], m![1], m![S], m![F]&gt;,
+    output: DmTensorViewMut&lt;'l, i32, m![1], m![1], m![S], m![P]&gt;,
+) {
+    condition
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Comparison([
+            Cmp::Less(0), Cmp::False, Cmp::False, Cmp::False,
+        ]))
+        .vector_logic(LogicBinaryOpI32::BitAnd, 0)
+        .vector_fxp(FxpBinaryOp::AddFxp, values)
+        .vector_filter_by_tag::&lt;m![1], m![P]&gt;(TagGuard::matches([
+            BitReq::Zero, BitReq::Ignore, BitReq::Ignore, BitReq::Ignore,
+        ]))
+        .vector_final()
+        .commit_trim::&lt;m![P]&gt;()
+        .commit_view(output);
+}
+<span class="boring">}</span></code></pre>
+<h3 id="input-and-capacity-constraints"><a class="header" href="#input-and-capacity-constraints">Input and capacity constraints</a></h3>
+<p>The tag filter requires every input packet to contain eight elements and rejects padding in either <code>Time</code> or <code>Packet</code>.
+In the example below, <code>K % 4 # 8</code> gives each packet four elements followed by four padding positions.</p>
+<pre><code class="language-rust ignore">axes![S = 64, K = 16, T2 = 2, P = 8];
+
+fn padded_input(
+    input: CollectTensor&lt;'_, { Tu::Main }, i32, m![1], m![1], m![S], m![K / 4], m![K % 4 # 8]&gt;,
+) {
+    input
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        // Rejected because positions 4 through 7 of each input packet are padding.
+        .vector_filter_by_tag::&lt;m![T2], m![P]&gt;(TagGuard::all());
+}</code></pre>
+<p>Every packet position carries a tag, including padding, and the guard tests only those tag bits.
+Here <code>TagMode::Zero</code> would give all eight positions the tag <code>0</code>, and <code>TagGuard::all()</code> would accept all eight, including the four padding positions.
+With <code>TagMode::Comparison</code>, a <code>#</code> padding position can also pass a guard because its value is unspecified.</p>
+<p><code>Time2::SIZE * Packet2::SIZE</code> counts all output positions in a slice.
+In the example below, <code>m![E11 # 16]</code> declares output elements at positions 0–10 and adds <code>#</code> padding at positions 11–15 to complete the second packet.</p>
+<ul>
+<li>Put the output elements first and add only enough padding to complete the last packet.
+For 11 output elements, <code>m![E11 # 16]</code> fits in two packets.
+<code>m![E11 # 24]</code> is rejected because the third packet would contain only padding.</li>
+<li>Declare at most as many output elements as input elements per slice.
+For example, a filter reading one eight-element packet cannot declare 16 output elements.</li>
+<li>To keep every survivor, the kernel writer must ensure each slice has at most as many survivors as the output declares elements.
+In this example that limit is 11.
+If all input elements could pass the guard, declare as many output elements as there are input elements per slice.</li>
+<li>A slice whose survivors fill more packets than the output holds is an error, unless the commit skips that slice.
+In this example that is a slice with more than 16 survivors.</li>
+<li>On padded chips or clusters, such as <code>Cluster = m![1 # 2]</code>, <code>Time2</code> must hold every packet a slice reads.
+Their undefined values may pass the guard, and a commit cannot skip a chip or a cluster.</li>
+</ul>
+<p>The following kernel reads 24 elements per slice.
+The code that prepares the input writes nonnegative values to at most 11 positions per slice and writes <code>-1</code> to the rest, so the guard keeps at most 11 elements.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, K24 = 24, E11 = 11];
+
+fn keep_present_candidates&lt;'l&gt;(
+    input: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![S], m![K24 / 8], m![K24 % 8]&gt;,
+    output: DmTensorViewMut&lt;'l, i32, m![1], m![1], m![S], m![E11 # 16]&gt;,
+) {
+    input
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Comparison([
+            Cmp::Less(0), Cmp::False, Cmp::False, Cmp::False,
+        ]))
+        .vector_filter_by_tag::&lt;m![E11 # 16 / 8], m![E11 # 16 % 8]&gt;(TagGuard::matches([
+            BitReq::Zero, BitReq::Ignore, BitReq::Ignore, BitReq::Ignore,
+        ]))
+        .vector_final()
+        .commit_trim::&lt;m![E11 # 16 % 8]&gt;()
+        .commit_view(output);
+}
+<span class="boring">}</span></code></pre>
+<p>When a slice has nine survivors, output positions 0–8 hold those nine values, and the filter fills positions 9 and 10 with zero.
+Positions 11–15 are marked <code>#</code>, so their values are unspecified whenever the second packet is written.
+Initializing the destination in advance does not guarantee a value for those five positions after that write.</p>
+<p>Replacing the guard with <code>TagGuard::all()</code> makes all 24 input elements survive and emits three packets per slice, one past the output.
+The host model and the device simulator reject such a slice.
+On the device, a slice that emits four or more packets past its output stops the kernel.</p>
+<p>To get zeros after the last survivor, declare all 16 positions as output elements in both the filter output and the destination and initialize the destination with <code>memset(0, sub)</code> before <code>commit_view()</code>.
+For example, if seven elements survive, the filter supplies the zero at position 7 in the first packet, and the second packet keeps the zeros from <code>memset()</code>.
+See <a href="../../moving-tensors/commit-engine.html#writing-a-tag-filtered-stream">Writing a tag-filtered stream</a>.</p>
+<h3 id="supported-output-paths"><a class="header" href="#supported-output-paths">Supported output paths</a></h3>
+<p>The tag-filtered stream keeps its per-slice packet counts through the operations before <code>commit_view()</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Goal</th><th>Calls</th></tr>
+</thead>
+<tbody>
+<tr><td>Write to an existing DM tensor</td><td><code>vector_final()</code> → <code>commit_trim()</code> → <code>commit_view()</code></td></tr>
+<tr><td>Convert elements to another type</td><td><code>vector_cast()</code> before <code>vector_final()</code></td></tr>
+<tr><td>Read each element’s existing bits as another type</td><td><code>vector_reinterpret()</code> before <code>vector_final()</code></td></tr>
+<tr><td>Convert <code>f32</code> elements to <code>bf16</code> when the stream uses <code>Tu::Main</code></td><td><code>commit_cast()</code> after <code>commit_trim()</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>To store the result in the vector register file (VRF) or transpose it, first write it to DM with <code>commit_view()</code> and use that tensor as input to a new pipeline.
+The following direct output calls are unavailable on a <code>TagFiltered</code> stream.</p>
+<pre class="playground"><code class="language-rust compile_fail edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, H = 2, P = 8];
+type Filtered&lt;'l&gt; = VectorFinalTensor&lt;
+    'l, { Tu::Main }, i32,
+    m![1], m![1], m![S], m![H], m![P], CurrentBackend, TagFiltered,
+&gt;;
+
+fn fresh_destination(stream: Filtered&lt;'_&gt;) {
+    // A fresh DM tensor would have undefined values in unwritten packets.
+    stream.commit_trim::&lt;m![P]&gt;().commit::&lt;m![H, P]&gt;();
+}
+
+fn register_file(stream: Filtered&lt;'_&gt;, sub: &amp;mut TuContext&lt;{ Tu::Sub }&gt;) {
+    // A slice that emits too many packets could write past the VRF destination.
+    stream.to_vrf::&lt;m![H, P]&gt;(sub);
+}
+
+fn transpose(stream: Filtered&lt;'_&gt;) {
+    // The Transpose Engine can discard packets from an incomplete input block.
+    stream.transpose::&lt;m![P], m![H # 8]&gt;();
+}
+<span class="boring">}</span></code></pre>
+<p><a id="select-packet-positions"></a></p>
+<h2 id="filter-by-bitmap"><a class="header" href="#filter-by-bitmap">Filter by bitmap</a></h2>
+<p><code>BITMAP</code> is an eight-bit mask.
+If bit <code>i</code> is <code>1</code>, <code>vector_filter_by_bitmap()</code> keeps position <code>i</code> of every input packet.
+Bit 0 is the rightmost bit in the binary literal and selects the first position in the packet.
+At least one bit must be <code>1</code>.</p>
+<p>Each of the four input packets below has a row sum at position 0.
+<code>0b0000_0001</code> keeps those four sums in one output packet, and <code>commit_trim::&lt;m![N]&gt;()</code> keeps just the four sums for the DM write.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, N = 4];
+
+fn pack_row_sums&lt;'l&gt;(
+    input: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![S], m![N], m![1 # 8]&gt;,
+) -&gt; DmTensor&lt;i32, m![1], m![1], m![S], m![N]&gt; {
+    input
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_filter_by_bitmap::&lt;0b0000_0001, m![1], m![N # 8]&gt;()
+        .vector_final()
+        .commit_trim::&lt;m![N]&gt;()
+        .commit()
+}
+<span class="boring">}</span></code></pre>
+<h3 id="derive-the-output-placement"><a class="header" href="#derive-the-output-placement">Derive the output placement</a></h3>
+<ol>
+<li>Describe the selected positions of one input packet using the input axes or new axes.</li>
+<li>Append that placement to the input <code>Time</code> placement.
+The number of selected positions in each slice is <code>input packets × number of 1 bits in BITMAP</code>.</li>
+<li>Pad to a multiple of eight and split into eight-element packets.
+Use the placement across packets for <code>Time2</code> and the placement within a packet for <code>Packet2</code>.</li>
+</ol>
+<p>In <code>pack_row_sums()</code>, the input <code>Time</code> placement is <code>m![N]</code> with four rows, and the bitmap keeps one value per row.
+The four values and four added padding positions fit in one packet, so the output uses <code>Time2 = m![1]</code> and <code>Packet2 = m![N # 8]</code>.
+The bitmap filter fills the positions added in step 3 with zero.
+After <code>vector_final()</code>, the result can go to DM through the Commit Engine, to VRF, or to the Transpose Engine.</p>
+<h3 id="keep-the-input-axes"><a class="header" href="#keep-the-input-axes">Keep the input axes</a></h3>
+<p>With an eight-element field axis <code>F</code>, the bitmap <code>0b0000_1111</code> selects fields 0 through 3, which you express as <code>F = 4</code>.
+The bitmap <code>0b0101_0101</code> selects fields 0, 2, 4, and 6, expressed as <code>F / 2</code>.
+Field 6 keeps its index along <code>F</code> even though it is fourth in the list of selected fields.</p>
+<p>The row axis <code>R</code> and field axis <code>F</code> each have size 8, <code>C</code> has size 7, <code>N</code> and <code>X</code> have size 4, and <code>Y</code> has size 2.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Input <code>Time</code>, <code>Packet</code></th><th><code>BITMAP</code></th><th>Selected part of one packet</th><th>Output <code>Time2</code>, <code>Packet2</code></th></tr>
+</thead>
+<tbody>
+<tr><td><code>m![N / 2]</code>, <code>m![N % 2, 1 # 4]</code></td><td><code>0b0001_0001</code></td><td><code>N % 2</code></td><td><code>m![1]</code>, <code>m![N # 8]</code></td></tr>
+<tr><td><code>m![R]</code>, <code>m![C # 8]</code></td><td><code>0b0111_1111</code></td><td><code>C</code></td><td><code>m![[R, C] / 8]</code>, <code>m![[R, C] % 8]</code></td></tr>
+<tr><td><code>m![R]</code>, <code>m![F]</code></td><td><code>0b0000_1111</code></td><td><code>F = 4</code></td><td><code>m![[R, F = 4] / 8]</code>, <code>m![[R, F = 4] % 8]</code></td></tr>
+<tr><td><code>m![R]</code>, <code>m![F]</code></td><td><code>0b0101_0101</code></td><td><code>F / 2</code></td><td><code>m![[R, F / 2] / 8]</code>, <code>m![[R, F / 2] % 8]</code></td></tr>
+<tr><td><code>m![R]</code>, <code>m![X, Y]</code></td><td><code>0b0101_0101</code></td><td><code>X</code> at coordinate 0 of <code>Y</code></td><td><code>m![[R, X] / 8]</code>, <code>m![[R, X] % 8]</code></td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="assign-new-axes"><a class="header" href="#assign-new-axes">Assign new axes</a></h3>
+<p>Use new axes when the input axes cannot express the selected positions or when you want to assign different coordinates.
+The new axes must be absent from the input <code>Time</code> and <code>Packet</code> placements and provide one distinct coordinate per selected position, with no padding of their own.
+The whole input <code>Time</code> × <code>Packet</code> must hold no padding, whichever positions the bitmap selects.
+If the bitmap keeps just one position per packet, the input <code>Time</code> placement alone can name the selected elements.
+For example, with input <code>m![R]</code>, <code>m![F]</code> from the table, <code>0b0000_1000</code> keeps one field per row, so the output uses <code>m![1]</code>, <code>m![R]</code>.</p>
+<p>The following call selects fields 0, 3, and 7 and assigns them coordinates 0, 1, and 2 of a new axis <code>J</code>.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span><span class="boring">#![feature(adt_const_params)]
+</span><span class="boring">extern crate furiosa_opt_std;
+</span><span class="boring">use furiosa_opt_std::prelude::*;
+</span>axes![S = 64, R = 8, F = 8, J = 3];
+
+fn select_fields&lt;'l&gt;(
+    input: CollectTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![S], m![R], m![F]&gt;,
+) -&gt; VectorFilterTensor&lt;'l, { Tu::Main }, i32, m![1], m![1], m![S], m![[R, J] / 8], m![[R, J] % 8]&gt; {
+    input
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_filter_by_bitmap::&lt;0b1000_1001, m![[R, J] / 8], m![[R, J] % 8]&gt;()
+}
+<span class="boring">}</span></code></pre>
+<h3 id="select-padding-positions"><a class="header" href="#select-padding-positions">Select padding positions</a></h3>
+<p>A bit with value <code>1</code> selects its position even when that position holds input padding.</p>
+<ul>
+<li>When keeping the input axes, declare the selected padding with the same padding kind as the input.</li>
+<li>New axes need an input without padding anywhere, so over a padded input the input axes must spell the selected positions.</li>
+</ul>
+<p>For input <code>m![Y]</code>, <code>m![1 # 2, X, 1 # 2]</code> with both axes of size 2, positions 0 and 2 hold elements and the other positions hold padding.
+The output placement depends on which padding positions the bitmap selects along with positions 0 and 2.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>BITMAP</code></th><th>Selected padding positions per input packet</th><th>Output <code>Time2</code>, <code>Packet2</code></th></tr>
+</thead>
+<tbody>
+<tr><td><code>0b0000_0101</code></td><td>None</td><td><code>m![1]</code>, <code>m![[Y, X] # 8]</code></td></tr>
+<tr><td><code>0b0101_0101</code></td><td>4 and 6</td><td><code>m![1]</code>, <code>m![Y, 1 # 2, X]</code></td></tr>
+<tr><td><code>0b0000_1111</code></td><td>1 and 3</td><td><code>m![1]</code>, <code>m![Y, X, 1 # 2]</code></td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="rejected-outputs"><a class="header" href="#rejected-outputs">Rejected outputs</a></h3>
+<p>The first call assigns the wrong field indices to the selected positions.
+The second replaces the input <code>Time</code> axes with new axes.</p>
+<pre><code class="language-rust ignore">axes![S = 64, R = 8, F = 8, K = 16, H = 2, O = 8];
+
+fn wrong_axis(input: CollectTensor&lt;'_, { Tu::Main }, i32, m![1], m![1], m![S], m![R], m![F]&gt;) {
+    input
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        // F = 3 describes fields 0, 1, and 2, while the bitmap selects 0, 3, and 7.
+        .vector_filter_by_bitmap::&lt;0b1000_1001, m![[R, F = 3] / 8], m![[R, F = 3] % 8]&gt;();
+}
+
+fn renamed_time(
+    input: CollectTensor&lt;'_, { Tu::Main }, i32, m![1], m![1], m![S], m![K / 4], m![K % 4 # 8]&gt;,
+) {
+    input
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        // The output must preserve K / 4 before packing, as in m![K / 8], m![K % 8].
+        .vector_filter_by_bitmap::&lt;0b0000_1111, m![H], m![O]&gt;();
+}</code></pre>
+<p>When the selected positions can be expressed with the input axes, the diagnostic shows a placement that preserves them.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../../computing-tensors/vector-engine/inter-slice-reducer.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../../computing-tensors/vector-engine/cast.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../../computing-tensors/vector-engine/inter-slice-reducer.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../../computing-tensors/vector-engine/cast.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../../mark-09e88c2c.min.js"></script>
+        <script src="../../searcher-09f2665d.js"></script>
+
+        <script src="../../clipboard-1626706a.min.js"></script>
+        <script src="../../highlight-abc7f01d.js"></script>
+        <script src="../../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+        <script src="../../mermaid-eefea253.min.js"></script>
+        <script src="../../mermaid-init-ccf746f1.js"></script>
+
+
+
+    </div>
+    </body>
+</html>

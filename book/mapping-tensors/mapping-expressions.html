@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -246,7 +246,7 @@ For a host tensor, each <code>Cell::Index(index)</code> returned by <code>E::map
 Call <code>Index::finalize()</code> to validate its scalar coordinates before treating it as a tensor index; an overshoot can fail there.
 Convert <code>Cell::OutOfBounds</code> with <code>CellExt::finalize(PaddingKind::Top)</code> for reads or <code>CellExt::finalize(PaddingKind::Bottom)</code> for writes.
 The formal definition of <em>holds</em> appears in <a href="./tensor-semantics.html">Tensor Semantics</a>.</p>
-<p>Device tensors such as <code>HbmTensor</code> and <code>DmTensor</code> have more complex representations spanning multiple mapping expressions; see <a href="./spatial-temporal-dimensions.html">Spatial and Temporal Dimensions</a> for details.</p>
+<p>Device tensors such as <code>DramTensor</code> and <code>DmTensor</code> have more complex representations spanning multiple mapping expressions; see <a href="./spatial-temporal-dimensions.html">Spatial and Temporal Dimensions</a> for details.</p>
 <h2 id="constructors"><a class="header" href="#constructors">Constructors</a></h2>
 <p>Mapping expressions, including the mapping <code>E</code> in <code>HostTensor&lt;D, E&gt;</code>, are built by composing small constructors, each of which transforms or combines simpler mappings.
 These expressions use arithmetic-like operators (<code>/</code>, <code>%</code>, and <code>#</code> for padding) to concisely define the mapping between tensor and linear buffer indices.</p>
@@ -509,8 +509,7 @@ where
 }</code></pre>
 <h3 id="tiling"><a class="header" href="#tiling">Tiling</a></h3>
 <p>Tiling is implemented through indexed views: <code>tile</code> validates a mapping split, then creates a metadata view without copying data.
-The generic view API is <code>TensorView::tile&lt;I, E2, LEN&gt;(start)</code>.
-<code>I</code> is the mapping used to locate the tile, <code>E2</code> is the requested view mapping, <code>LEN</code> is the number of <code>I</code> cells in the tile, and <code>start</code> is the logical starting coordinate along <code>I</code>.</p>
+In the example below, <code>DramTensorView::tile::&lt;I, LEN, E2&gt;(start)</code> selects <code>LEN</code> cells along the index mapping <code>I</code>, starting at logical coordinate <code>start</code>, and returns a view with mapping <code>E2</code>.</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span><span class="boring">extern crate furiosa_opt_std;
@@ -518,17 +517,18 @@ The generic view API is <code>TensorView::tile&lt;I, E2, LEN&gt;(start)</code>.
 </span><span class="boring">
 </span><span class="boring">axes![A = 8, B = 512];
 </span><span class="boring">
-</span>let tensor = HbmTensor::&lt;bf16, m![1], m![A, B]&gt;::new();
-let view = tensor.view(); // HbmTensorView::&lt;'_, bf16, m![1], m![A, B]&gt;
-let tile01 = view.tile::&lt;m![B], 2, m![A, B = 2 # 512]&gt;(0); // HbmTensorView::&lt;'_, bf16, m![1], m![A, B = 2 # 512]&gt;
-let tile23 = view.tile::&lt;m![B], 2, m![A, B = 2 # 512]&gt;(2); // HbmTensorView::&lt;'_, bf16, m![1], m![A, B = 2 # 512]&gt;
+</span>let tensor = DramTensor::&lt;bf16, m![1], m![A, B]&gt;::new();
+let view = tensor.view(); // DramTensorView::&lt;'_, bf16, m![1], m![A, B]&gt;
+let tile01 = view.tile::&lt;m![B], 2, m![A, B = 2 # 512]&gt;(0); // DramTensorView::&lt;'_, bf16, m![1], m![A, B = 2 # 512]&gt;
+let tile23 = view.tile::&lt;m![B], 2, m![A, B = 2 # 512]&gt;(2); // DramTensorView::&lt;'_, bf16, m![1], m![A, B = 2 # 512]&gt;
 <span class="boring">}</span></code></pre>
-<p>The HBM example uses <code>I = m![B]</code>, <code>LEN = 2</code>, and <code>E2 = m![A, B = 2 # 512]</code>.
+<p>The DRAM example uses <code>I = m![B]</code>, <code>LEN = 2</code>, and <code>E2 = m![A, B = 2 # 512]</code>.
 The <code>B = 2 # 512</code> mapping gives the view two live <code>B</code> positions inside a 512-cell physical extent; without that footprint, the split does not validate against the source mapping.
 <code>start = 0</code> and <code>start = 2</code> are logical <code>B</code> coordinates, so these views cover ranges <code>0..2</code> and <code>2..4</code>.
 They are starts, not a separate tile-number API.</p>
 <p>Read views fill cells outside the tile with <code>PaddingKind::Top</code>; mutable views require <code>PaddingKind::Bottom</code> there so writes cannot escape the tile.
-HBM and DM expose tier-specific tile wrappers, while TRF, VRF, and DPE use the generic view; <code>HostTensor</code> has no view/tile API.</p>
+DRAM and DM expose tier-specific tile wrappers, such as <code>chip_tile</code> and <code>cluster_tile</code>.
+VRF has dedicated whole-tensor views without tiling; <code>HostTensor</code> has no view/tile API.</p>
 <h3 id="stride-and-modulo"><a class="header" href="#stride-and-modulo">Stride and Modulo</a></h3>
 <p>Stride (<code>/</code>) and modulo (<code>%</code>) decompose a single dimension into two: the outer (block index) and the inner (position within block).
 Consider the 512-element axis <code>B</code> divided into 8 blocks of 64 elements each.
@@ -689,7 +689,7 @@ The following example tiles by block using <code>m![B / 32]</code> and creates o
 </span><span class="boring">extern crate furiosa_opt_std;
 </span><span class="boring">use furiosa_opt_std::prelude::*;
 </span><span class="boring">axes![A = 8, B = 512];
-</span>let tensor = HbmTensor::&lt;bf16, m![1], m![A, B]&gt;::new();
+</span>let tensor = DramTensor::&lt;bf16, m![1], m![A, B]&gt;::new();
 for i in 0..15 {
     let tile = tensor.view().tile::&lt;m![B / 32], 2, m![A, B / 32 = 2 # 16, B % 32]&gt;(i);
 }

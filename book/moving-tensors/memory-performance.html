@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,7 +189,7 @@ This section explains the hardware constraints behind those choices and how they
 </thead>
 <tbody>
 <tr><td>DM</td><td>2 TB/s per chip</td></tr>
-<tr><td>HBM</td><td>1.5 TB/s per chip</td></tr>
+<tr><td>DRAM</td><td>1.5 TB/s per chip</td></tr>
 </tbody>
 </table>
 </div>
@@ -204,14 +204,14 @@ The following table lists rules whose violation degrades throughput, and the sec
 <tr><td>DM</td><td>Bank starvation</td><td>&lt; 64 consecutive same-bank accesses</td><td>NoC timeout → hardware reset</td></tr>
 <tr><td>DM</td><td>DMN interleaving</td><td>Alternate across 2 DMNs per cluster</td><td>50% bandwidth loss</td></tr>
 <tr><td>DM</td><td>Slice interleaving</td><td>Spread across 32 slices per DMN</td><td>Command queue contention</td></tr>
-<tr><td>HBM</td><td>Alignment</td><td>256-byte aligned access</td><td>Unaligned read: 2× penalty. Unaligned write: ~50× penalty (RMW)</td></tr>
-<tr><td>HBM</td><td>Bank conflicts</td><td>Avoid row switches within same bank</td><td>30–40× degradation</td></tr>
-<tr><td>HBM</td><td>Channel interleaving</td><td>Spread across 32 channels</td><td>Reduced parallelism</td></tr>
+<tr><td>DRAM</td><td>Alignment</td><td>256-byte aligned access</td><td>Unaligned read: 2× penalty. Unaligned write: ~50× penalty (RMW)</td></tr>
+<tr><td>DRAM</td><td>Bank conflicts</td><td>Avoid row switches within same bank</td><td>30–40× degradation</td></tr>
+<tr><td>DRAM</td><td>Channel interleaving</td><td>Spread across 32 channels</td><td>Reduced parallelism</td></tr>
 </tbody>
 </table>
 </div>
-<p>Use the tables first to choose alignment, interleaving, and packet sizes, then use the detailed sections to diagnose bank starvation or HBM conflicts.
-The rule table identifies the limiting resource for a candidate mapping, and the DM, SPM, or HBM section explains it.</p>
+<p>Use the tables first to choose alignment, interleaving, and packet sizes, then use the detailed sections to diagnose bank starvation or DRAM conflicts.
+The rule table identifies the limiting resource for a candidate mapping, and the DM, SPM, or DRAM section explains it.</p>
 <h2 id="data-memory-dm"><a class="header" href="#data-memory-dm">Data Memory (DM)</a></h2>
 <p>Data Memory (DM) holds 256MB per chip, organized hierarchically into clusters, Data Memory Networks (DMNs), slices, and banks.
 The following table summarizes the geometry:</p>
@@ -309,10 +309,11 @@ This ensures DMA requests complete before the NoC timeout even in the worst case
 The DMA request stalls, and if this exceeds 4,096 cycles, a NoC timeout forces a hardware reset.</p>
 <p>See <a href="../scheduling/schedule.html#resource-and-bank-contention">Scheduling: Resource and bank contention</a> for context occupancy, the 64-access rule, and main/sub bank contention.
 See <a href="../tools/schedule-viewer.html">Schedule Viewer</a> for a scheduling visualization utility that shows which operations run in parallel and verifies actual context assignments.</p>
-<h2 id="high-bandwidth-memory-hbm"><a class="header" href="#high-bandwidth-memory-hbm">High-Bandwidth Memory (HBM)</a></h2>
-<p>HBM holds 48GB per chip and delivers 1.5 TB/s aggregate bandwidth, but reaching that peak requires 256-byte-aligned access and channel interleaving across all 32 channels.
+<h2 id="dram"><a class="header" href="#dram">DRAM</a></h2>
+<p>DRAM is High-Bandwidth Memory (HBM).
+It holds 48GB per chip and delivers 1.5 TB/s aggregate bandwidth, but reaching that peak requires 256-byte-aligned access and channel interleaving across all 32 channels.
 Misaligned writes and bank conflicts can degrade throughput by 30–50×.
-The following table summarizes the HBM geometry:</p>
+The following table summarizes the DRAM geometry:</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -331,7 +332,7 @@ The following table summarizes the HBM geometry:</p>
 </div>
 <h3 id="peak-bandwidth"><a class="header" href="#peak-bandwidth">Peak Bandwidth</a></h3>
 <p>Saturating a single DMA Engine (256GB/s capacity) requires interleaving accesses across multiple channels.
-Peak HBM bandwidth reaches 1.5TB/s per chip through parallel operation of stacks and channels.
+Peak DRAM bandwidth reaches 1.5TB/s per chip through parallel operation of stacks and channels.
 The channel controller transfers 64B/cycle at 0.75GHz,<sup class="footnote-reference" id="fr-HBM-1"><a href="#footnote-HBM">1</a></sup> yielding 48GB/s per channel (0.75GHz x 64B/cycle) or 1.5TB/s per chip (48GB/s x 32 channels).
 The fundamental transfer unit is 256 bytes, requiring 4 clock cycles per channel.</p>
 <p>Peak bandwidth is sensitive to access patterns.
@@ -339,7 +340,7 @@ Misalignment, bank conflicts, and resource sharing can each severely degrade thr
 Each channel controller has a 64-entry command queue that interleaves accesses to minimize penalties, but pathological cases can still cause severe degradation.
 The following sections describe causes of performance degradation and how to avoid them.</p>
 <h3 id="address-space-in-a-chip"><a class="header" href="#address-space-in-a-chip">Address Space in a Chip</a></h3>
-<p>The HBM address space uses a non-linear bit mapping optimized for parallel sequential access.
+<p>The DRAM address space uses a non-linear bit mapping optimized for parallel sequential access.
 This design maximizes parallelism and minimizes overhead:</p>
 <div class="table-wrapper">
 <table>
@@ -371,7 +372,7 @@ Three exceptions exist:</p>
 </ul>
 <p>This bit ordering ensures that sequential accesses are spread across stacks, channels, bank groups, and banks simultaneously, keeping multiple memory resources busy in parallel.</p>
 <h3 id="misaligned-access"><a class="header" href="#misaligned-access">Misaligned Access</a></h3>
-<p>Misaligned access degrades HBM performance substantially.
+<p>Misaligned access degrades DRAM performance substantially.
 Reads crossing a 256-byte boundary require two transfers (2x penalty), and unaligned writes require a Read-Modify-Write (RMW) operation (roughly 50x penalty).
 The 256-byte minimum access unit is defined by bits 0-7 (the eight LSBs), so data that crosses this boundary incurs these penalties.</p>
 <ul>
@@ -382,7 +383,7 @@ RMW reads the entire 256-byte unit, updates the requested bytes, then writes the
 RMW can slow writes by roughly 50× compared to aligned writes.</li>
 </ul>
 <h3 id="bank-conflict"><a class="header" href="#bank-conflict">Bank Conflict</a></h3>
-<p>HBM banks hold one open row at a time.
+<p>DRAM banks hold one open row at a time.
 Switching to a different row within the same bank requires closing the current row and opening the new one.
 This adds 40-50 ns (60-75 cycles at 1.5 GHz) of latency, which is 30-40x slower than accessing an already-open row.
 This penalty occurs whenever consecutive accesses target different rows within the same bank.
@@ -402,7 +403,7 @@ Compilers and programmers should estimate row-switch costs when generating code.
 <h3 id="column-to-column-delay"><a class="header" href="#column-to-column-delay">Column-to-Column Delay</a></h3>
 <p><code>tCCD</code> (Column-to-Column Delay) is the minimum time between consecutive read or write commands on the same channel, which determines the maximum command issue rate.
 In most access patterns, bank conflicts or channel interleaving dominate before <code>tCCD</code> becomes the bottleneck.
-Vendor specifications set <code>tCCD</code> values based on analog constraints for accessing <code>DRAM</code> stack layers and shared resources.</p>
+Vendor specifications set <code>tCCD</code> values based on analog constraints for accessing HBM stack layers and shared resources.</p>
 <p>The <code>tCCD</code> value depends on which memory resources consecutive commands target:</p>
 <div class="table-wrapper">
 <table>

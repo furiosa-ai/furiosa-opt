@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -188,7 +188,7 @@ Every cargo argument passes through verbatim, and the wrapper compiles the kerne
 <pre><code class="language-bash">cargo run --release --bin gemm
 cargo furiosa-opt compile
 cargo test --release --bin gemm
-cargo furiosa-opt compile gemm_kernel --dump-schedule schedule.json
+cargo furiosa-opt compile gemm_kernel --exact --emit schedule -o schedule.json
 </code></pre>
 <p>Quick Start introduces these commands in context.
 This section gives the complete <code>cargo-furiosa-opt</code> command reference.
@@ -230,35 +230,56 @@ A crate is a kernel package if its <code>Cargo.toml</code> declares <code>[packa
 <p>Compilation is cached per kernel so unchanged kernels are not recompiled on the next run.
 Artifacts are written under the output directory (see <a href="#environment-variables"><code>FURIOSA_OPT_OUT_DIR</code></a>).</p>
 <h2 id="direct-compilation-cargo-furiosa-opt-compile"><a class="header" href="#direct-compilation-cargo-furiosa-opt-compile">Direct compilation: <code>cargo furiosa-opt compile</code></a></h2>
-<p><code>cargo furiosa-opt compile</code> compiles <code>#[device]</code> functions directly, without the cargo passthrough.</p>
+<p><code>cargo furiosa-opt compile</code> compiles <code>#[device]</code> functions directly, without the cargo passthrough.
+Direct compilation and the automatic Cargo pre-step schedule commands in kernel source order, including in runtime loop bodies.
+The compiler sets command start times and allocates memory for the resulting <a href="../scheduling/schedule.html">schedule</a>.</p>
 <pre><code class="language-bash"># Compile every #[device] function in every kernel package.
 cargo furiosa-opt compile
 
 # Compile only the functions matching a filter, in one package.
 cargo furiosa-opt compile transpose_simple -p my_kernels
 
-# Compile a single function and dump its schedule for the Schedule Viewer.
+# Compile a single function and write its standalone compiler image.
+cargo furiosa-opt compile transpose::transpose_simple -p my_kernels \
+  --exact -o transpose.image
+
+# Compile a single function and emit its schedule for the Schedule Viewer.
 cargo furiosa-opt compile transpose::transpose_simple \
-  --dump-schedule schedule.json
+  --exact --emit schedule -o schedule.json
 </code></pre>
 <h3 id="filter"><a class="header" href="#filter"><code>[FILTER]...</code></a></h3>
 <p>Specifies the set of <code>#[device]</code> functions to compile.
 Filters are matched as a substring against <code>#[device]</code> function names as a full path (<code>abc::def::foo</code>).
 A function is compiled if it matches any filter.
 When omitted, all device functions are compiled.</p>
+<h3 id="--exact"><a class="header" href="#--exact"><code>--exact</code></a></h3>
+<p>Match <code>[FILTER]...</code> against the full device-function path or a <code>::</code> suffix instead of by substring.
+Use <code>--exact</code> with <code>-o</code>/<code>--output</code> so a single-kernel build does not match a sibling whose name contains the filter.</p>
 <h3 id="-p---package-name"><a class="header" href="#-p---package-name"><code>-p</code>, <code>--package</code> <em>name</em></a></h3>
 <p>Restrict compilation to the named kernel package.
 The option may be repeated to select multiple kernel packages.
 When omitted, all kernel packages are compiled.</p>
+<h3 id="-o---output-path"><a class="header" href="#-o---output-path"><code>-o</code>, <code>--output</code> <em>path</em></a></h3>
+<p>Write the compilation output for one concrete <code>#[device]</code> function in one kernel package to <em>path</em> (relative to the caller’s working directory).
+By default (<code>--emit image</code>), writes the standalone compiler image and reuses the kernel cache on warm builds without recompiling.
+Single-file outputs are replaced atomically after compilation succeeds; rejected selections or failed compilations leave any previous file untouched.</p>
+<pre><code class="language-bash">cargo furiosa-opt compile transpose::transpose_simple -p my_kernels \
+  --exact -o transpose.image
+</code></pre>
+<h3 id="--emit-kind"><a class="header" href="#--emit-kind"><code>--emit</code> <em>kind</em></a></h3>
+<p>Select one or more artifacts to emit (repeatable or comma-separated).
+Pass <code>--emit &lt;kind&gt; -o &lt;path&gt;</code> for a single artifact, or <code>--emit &lt;kind&gt;=&lt;path&gt;</code> to emit multiple stages in one compilation pass (stopping at the deepest requested stage):</p>
+<pre><code class="language-bash">cargo furiosa-opt compile transpose::transpose_simple -p my_kernels \
+  --exact --emit visa=transpose.visa,schedule=transpose.json,image=transpose.elf
+</code></pre>
+<ul>
+<li><code>image</code> (default): standalone ELF64 compiler image.</li>
+<li><code>visa</code>: intermediate vISA text (Stage 1).</li>
+<li><code>schedule</code>: schedule JSON for the <a href="./schedule-viewer.html">Schedule Viewer</a> (Stage 3).</li>
+</ul>
 <h3 id="--message-format-format"><a class="header" href="#--message-format-format"><code>--message-format</code> <em>format</em></a></h3>
 <p>Diagnostic format forwarded to the compiler (e.g.
 <code>json</code>), so tools can machine-parse kernel-compile failure diagnostics.</p>
-<h3 id="--dump-visa-file"><a class="header" href="#--dump-visa-file"><code>--dump-visa</code> <em>file</em></a></h3>
-<p>Dump the intermediate vISA to a file.
-Should only be used when compiling a single kernel.</p>
-<h3 id="--dump-schedule-file"><a class="header" href="#--dump-schedule-file"><code>--dump-schedule</code> <em>file</em></a></h3>
-<p>Dump the schedule as JSON for the <a href="./schedule-viewer.html">Schedule Viewer</a>.
-Should only be used when compiling a single kernel.</p>
 <h2 id="environment-variables"><a class="header" href="#environment-variables">Environment variables</a></h2>
 <h3 id="furiosa_opt_out_dir"><a class="header" href="#furiosa_opt_out_dir"><code>FURIOSA_OPT_OUT_DIR</code></a></h3>
 <p>Kernel output directory.

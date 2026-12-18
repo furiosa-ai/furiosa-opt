@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -217,8 +217,8 @@ impl&lt;
     /// Runs the Fetch Adapter's table-lookup stage (main context only).
     ///
     /// Each input value indexes a decode table selected by the `TableLookupCast` impl,
-    /// not by a runtime argument: `f4e2m1` decodes to either 8-bit float through the
-    /// paired 4b-&gt;8b table (the NVFP4 / MXFP4 weight path), and either 8-bit float
+    /// not by a runtime argument: `f4e2m1` decodes to either 8-bit float or `bf16` through
+    /// the paired table (the NVFP4 / MXFP4 weight path), and either 8-bit float
     /// decodes to `bf16` through the non-paired table. Chain a
     /// [`fetch_cast`](Self::fetch_cast) to widen a paired decode to `f32`; the
     /// per-block scale is applied downstream in the Vector or Contraction Engine.
@@ -234,7 +234,7 @@ impl&lt;
     where
         D: TableLookupCast&lt;OutD&gt;,
     {
-        FetchTableLookupTensor::new(self.device, self.inner.map(|v| v.lookup()))
+        FetchTableLookupTensor::new(self.device, self.inner.map(D::lookup))
     }
 }</code></pre>
 <p>The decode table is selected by the input scalar type (via the <code>TableLookupCast</code> trait), not by a runtime argument, exactly as <code>fetch_cast</code> selects its conversion by the input type.
@@ -245,7 +245,7 @@ The key width picks the table and the requested output type picks the entry enco
 <tr><th>Input</th><th>Output</th></tr>
 </thead>
 <tbody>
-<tr><td><code>f4e2m1</code></td><td><code>f8e4m3</code>, <code>f8e5m2</code></td></tr>
+<tr><td><code>f4e2m1</code></td><td><code>f8e4m3</code>, <code>f8e5m2</code>, <code>bf16</code></td></tr>
 <tr><td><code>f8e4m3</code></td><td><code>bf16</code></td></tr>
 <tr><td><code>f8e5m2</code></td><td><code>bf16</code></td></tr>
 </tbody>
@@ -255,7 +255,7 @@ The key width picks the table and the requested output type picks the entry enco
 <p>The table for the <code>f4e2m1</code> decode is a compile-time constant baked into the fetch-sequencer configuration, so the <code>f4e2m1</code> weight stream is the only data input to the stage; there is no per-invocation table staging.
 The 16-entry e2m1 decode is block-independent, which is why the per-block scale stays out of it: folding the scale in would need a distinct table per block and defeat the shared static table.</p>
 <p>The hardware sequencer walks byte-aligned keys (1 or 2 bytes), never a raw 4-bit nibble, and a 4-bit key must use a <em>paired</em> table.
-The <code>f4e2m1</code> decode therefore runs as a 256-entry byte-indexed table: each byte carries two nibbles and one lookup yields the pair of decoded <code>f8e4m3</code> values, decoding at two elements per key.
+The <code>f4e2m1</code> decode therefore runs as a 256-entry byte-indexed table: each byte carries two nibbles and one lookup yields the pair of decoded values (two bytes each for <code>bf16</code>), decoding at two elements per key.
 The <code>f4e2m1</code> scalar is modelled accordingly as a byte holding two nibbles, with <code>BITS = 4</code> so the fetch mapping accounts elements rather than bytes.</p>
 <pre><code class="language-rust ignore"><span class="boring">#![feature(adt_const_params)]
 </span><span class="boring">extern crate furiosa_opt_std;
@@ -298,7 +298,7 @@ Type casting adds 1 to 2 cycles of latency.
     where
         D: FetchCast&lt;OutD&gt;,
     {
-        FetchCastTensor::new(self.device, self.inner.map(|v| v.cast()))
+        FetchCastTensor::new(self.device, self.inner.map(D::cast))
     }
 }</code></pre>
 <p>RNGD supports the conversions below and no others: every widening lands in the <code>i32</code> / <code>f32</code> compute width, and <code>f32</code> to <code>bf16</code> is the only narrowing.</p>
@@ -319,7 +319,7 @@ Type casting adds 1 to 2 cycles of latency.
 </table>
 </div>
 <p>In particular the Fetch Adapter has no cast from an 8-bit float to <code>bf16</code>, and none from <code>f32</code> to an 8-bit float.
-To land an <code>f8e4m3</code> stream in <code>bf16</code>, decode it through the non-paired <a href="#table-lookup">Table Lookup</a> table instead; to reach an 8-bit float, narrow with the <a href="./cast-engine.html">Cast Engine</a> later in the pipeline.</p>
+To land an <code>f8e4m3</code> stream in <code>bf16</code>, decode it through the non-paired <a href="#table-lookup">Table Lookup</a> table instead; to reach an 8-bit float, narrow with the <a href="./vector-engine/cast.html">VE cast</a> later in the pipeline.</p>
 <p>The example below fetches an 8-element <code>i8</code> stream and casts it to <code>i32</code>.
 The <code>Time</code> and <code>Packet</code> mapping is unchanged across the call.</p>
 <pre><code class="language-rust ignore"><span class="boring">#![feature(adt_const_params)]

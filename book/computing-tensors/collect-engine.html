@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -177,7 +177,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="collect-engine"><a class="header" href="#collect-engine">Collect Engine</a></h1>
-<p>All downstream engines (<a href="./contraction-engine/index.html">Contraction Engine</a>, <a href="./vector-engine/index.html">Vector Engine</a>, <a href="./cast-engine.html">Cast Engine</a>, <a href="./transpose-engine.html">Transpose Engine</a>, and <a href="../moving-tensors/commit-engine.html">Commit Engine</a>) consume exactly 32-byte <em>flits</em>.
+<p>All downstream engines (<a href="./contraction-engine/index.html">Contraction Engine</a>, <a href="./vector-engine/index.html">Vector Engine</a>, <a href="./transpose-engine.html">Transpose Engine</a>, and <a href="../moving-tensors/commit-engine.html">Commit Engine</a>) consume exactly 32-byte <em>flits</em>.
 The Collect Engine normalizes arbitrary-sized packets to one flit in two steps:</p>
 <ol>
 <li><strong>Pad</strong> the input packet up to the next 32-byte boundary.
@@ -199,7 +199,13 @@ The <code>FetchTensor</code> entry point bypasses the Switch Engine when no slic
     /// already ≤ 32 bytes, only padding is added.
     #[primitive(TuTensor::collect)]
     pub fn collect&lt;Time2: M, Packet2: M&gt;(self) -&gt; CollectTensor&lt;'l, T, D, Chip, Cluster, Slice, Time2, Packet2, B&gt; {
-        verify_collect::&lt;D, Time, Packet, Time2, Packet2&gt;();
+        verify_collect(CollectInput {
+            in_time: Time::to_value(),
+            in_packet: Packet::to_value(),
+            out_time: Time2::to_value(),
+            out_packet: Packet2::to_value(),
+            element_bits: D::BITS,
+        });
         CollectTensor::new(self.device, self.inner.transpose(false))
     }
 }</code></pre>

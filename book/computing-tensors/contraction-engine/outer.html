@@ -37,10 +37,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-369b31d2.js"></script>
+        <script src="../../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -256,8 +256,8 @@ The Outer stage’s three sub-stages are the hardware embodiment of this exact s
         // pre_reduce-shaped broadcast this stage used to build.
         //
         let contraction = LazyContraction {
-            lhs: self.inner.map(|v| -&gt; Out&lt;D&gt; { v.cast() }).inner,
-            rhs: trf_tensor.inner.map(|v| -&gt; Out&lt;D&gt; { v.cast() }).inner,
+            lhs: self.inner.map(Cast::&lt;Out&lt;D&gt;&gt;::cast).inner,
+            rhs: trf_tensor.inner.map(Cast::&lt;Out&lt;D&gt;&gt;::cast).inner,
             lhs_map,
             rhs_map,
             pre_reduce,

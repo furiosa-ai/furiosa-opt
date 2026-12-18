@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -184,7 +184,7 @@
 <li>Run the type-checking path to validate mapping and shape constraints.</li>
 <li>Run a CPU test with a host oracle, including the relevant boundary cases.</li>
 <li>Compile the baseline and record its schedule makespan.</li>
-<li>Change one lever while keeping release, shapes, data types, and mappings fixed.</li>
+<li>Change one lever and keep the other inputs fixed. When changing source order, use the same release, shapes, data types, and mappings.</li>
 <li>Run the same checks and dump the candidate schedule.</li>
 <li>Keep the change only if correctness still passes and the measured metric improves; otherwise restore the baseline.</li>
 </ol>
@@ -193,13 +193,15 @@ Do not report a throughput or cycle improvement without a reproducible schedule 
 <h2 id="choose-one-lever"><a class="header" href="#choose-one-lever">Choose one lever</a></h2>
 <p>Choose a lever only after diagnosis names the dependency or resource it targets:</p>
 <ul>
-<li>change the execution-engine path when the current resource is the bottleneck;</li>
-<li>change a tile or split shape when the schedule exposes avoidable serial work or an ill-fitting reduction;</li>
-<li>change a mapping, padding, or transfer boundary when the limiting interval is movement or an address dependency.</li>
+<li>Move an independent load or preload earlier in the kernel to give it a chance to overlap work in another context.</li>
+<li>Change the execution-engine path when the current resource is the bottleneck.</li>
+<li>Change a tile or split shape when the schedule exposes avoidable serial work or an ill-fitting reduction.</li>
+<li>Change a mapping, padding, or transfer boundary when the limiting interval is movement or an address dependency.</li>
 </ul>
 <p>The <a href="../moving-tensors/index.html">Moving Tensors</a>, <a href="../computing-tensors/index.html">Computing Tensors</a>, and <a href="../mapping-tensors/index.html">Mapping Tensors</a> chapters define these choices.</p>
 <h2 id="unroll-a-loop"><a class="header" href="#unroll-a-loop">Unroll a loop</a></h2>
-<p>Use <code>#[unroll]</code> to expose every iteration of a small static loop to the scheduler.</p>
+<p>Use <code>#[unroll]</code> to expand a small static loop in place, in iteration order.
+The fixed scheduler keeps the resulting command order and can overlap commands when their resources and dependencies permit it.</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![feature(proc_macro_hygiene, register_tool, stmt_expr_attributes)]
 </span><span class="boring">#![register_tool(furiosa_opt)]
 </span><span class="boring">extern crate furiosa_opt_std;
@@ -234,34 +236,34 @@ To unroll every level, add <code>#[unroll]</code> to each loop.
 A nested loop with its own constant end is supported. An end that depends on an outer loop counter,
 such as <code>for j in 0..i</code>, is a runtime loop end and is rejected even when the outer loop has
 <code>#[unroll]</code>; loop construction currently happens before unrolling.</p>
-<p>The compiler checks for remaining loops after applying <code>#[unroll]</code>.
-Register-file reuse is enabled only when no loop remains anywhere in the kernel.
-Unrolling only some loops can still expose those iterations to scheduling, but a remaining outer or nested loop does not unlock loop-free optimizations.</p>
 <h2 id="double-buffering"><a class="header" href="#double-buffering">Double buffering</a></h2>
-<p>Double buffering can overlap staging the next weight group on <code>SubContext</code> with contracting the current group on <code>MainContext</code>.
-The scheduler can consider this overlap only when both operations are visible in the same scheduling unit.
-Use a manual two-stage loop or <code>#[unroll]</code> to create that opportunity.</p>
-<p>The comparison uses 20 weight groups and the same schedule window for every case.</p>
+<p>Double buffering can overlap the next weight group’s preload on Sub with the current group’s contraction on Main.
+The preload and contraction use different TRF halves. Their source order and dependencies determine when they can overlap.</p>
+<p>The comparison uses 20 weight groups on one chip with eight PEs.
+The makespan is the last scheduled RLIR cycle, and the figures show cycles 4,000 through 8,000.</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Loop form</th><th style="text-align: right">Groups visible per scheduling unit</th><th style="text-align: right">Cross-iteration overlap</th><th style="text-align: right">Makespan</th></tr>
+<tr><th>Loop form</th><th style="text-align: right">Current contraction vs. next preload</th><th style="text-align: right">Makespan</th></tr>
 </thead>
 <tbody>
-<tr><td>Ordinary rolled loop</td><td style="text-align: right">1</td><td style="text-align: right">No</td><td style="text-align: right">19,106 cycles</td></tr>
-<tr><td>Manual two-stage software pipeline</td><td style="text-align: right">2</td><td style="text-align: right">Yes</td><td style="text-align: right">15,477 cycles</td></tr>
-<tr><td>Full unrolling</td><td style="text-align: right">20</td><td style="text-align: right">Yes</td><td style="text-align: right">15,086 cycles</td></tr>
+<tr><td>Ordinary rolled loop</td><td style="text-align: right">0 cycles</td><td style="text-align: right">19,106 cycles</td></tr>
+<tr><td>Manual two-stage software pipeline</td><td style="text-align: right">191 cycles within a pair, 269 between pairs</td><td style="text-align: right">16,775 cycles</td></tr>
+<tr><td>Full unrolling</td><td style="text-align: right">269 cycles</td><td style="text-align: right">15,477 cycles</td></tr>
 </tbody>
 </table>
 </div>
 <p><code>StoTrf</code> stages a weight group in the tensor register file (TRF).
 The TRF can place one group in each half, but both halves share banks.
 See <a href="../computing-tensors/register-files.html#double-buffering">Register Files: Double Buffering</a> for capacity and address-mode details.
-Use the <a href="../tools/schedule-viewer.html">Schedule Viewer</a> to verify the resulting overlap.</p>
-<p>Blue boxes mark <code>StoTrf</code>, orange boxes mark contraction, and green bands mark measured overlap.</p>
-<h3 id="ordinary-rolled-loop-19106-cycles"><a class="header" href="#ordinary-rolled-loop-19106-cycles">Ordinary rolled loop: 19,106 cycles</a></h3>
-<p>The scheduler builds one schedule for the rolled loop body and repeats that schedule for every iteration.
-Therefore, <code>Contraction(i)</code> and <code>StoTrf(i + 1)</code> cannot overlap.</p>
+To reproduce the full-unroll trace, compile the example and open its JSON in the <a href="../tools/schedule-viewer.html">Schedule Viewer</a>.</p>
+<pre><code class="language-bash">cargo furiosa-opt compile -p furiosa-opt-examples --exact double_buffering::unrolled_kernel::unrolled \
+  --emit schedule -o unrolled.json
+</code></pre>
+<p>The numbers in the boxes identify weight groups, and green bands mark measured overlap.</p>
+<h3 id="ordinary-rolled-loop"><a class="header" href="#ordinary-rolled-loop">Ordinary rolled loop</a></h3>
+<p>The rolled kernel stages one weight group before contracting it.
+In this schedule, the next preload starts when the current contraction ends.</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![allow(incomplete_features)]
 </span><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool)]
 </span><span class="boring">#![register_tool(furiosa_opt)]
@@ -279,9 +281,9 @@ type Slice = m![Tok % 8 # 256];
 #[device(chip = 1)]
 pub fn rolled(
     device: &amp;mut Device,
-    activation: &amp;HbmTensor&lt;bf16, Chip, m![Tok, Red]&gt;,
-    weight: &amp;HbmTensor&lt;bf16, Chip, m![Group, Out, Red]&gt;,
-) -&gt; HbmTensor&lt;bf16, Chip, m![Tok, Group, Out]&gt; {
+    activation: &amp;DramTensor&lt;bf16, Chip, m![Tok, Red]&gt;,
+    weight: &amp;DramTensor&lt;bf16, Chip, m![Group, Out, Red]&gt;,
+) -&gt; DramTensor&lt;bf16, Chip, m![Tok, Group, Out]&gt; {
     let activation: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Red]&gt; = activation.to_dm(&amp;mut device.tdma);
     let weight: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Group, Out, Red]&gt; = weight.to_dm(&amp;mut device.tdma);
     let mut output: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Group, Out]&gt; = DmTensor::new();
@@ -304,28 +306,30 @@ pub fn rolled(
             .contract_packet::&lt;m![1]&gt;()
             .contract_time::&lt;m![1]&gt;()
             .contract_lane::&lt;m![1], m![Out]&gt;(LaneMode::Interleaved)
-            .cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_init()
+            .vector_cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_final()
             .commit_trim::&lt;m![Out]&gt;()
             .commit_view(output.view_mut().tile::&lt;m![Group], 1, m![1 #{!} 20, Out]&gt;(g));
     }
 
-    let mut result = HbmTensor::&lt;bf16, Chip, m![Tok, Group, Out]&gt;::new();
-    output.view().to_hbm_view(&amp;mut device.tdma, result.view_mut());
+    let mut result = DramTensor::&lt;bf16, Chip, m![Tok, Group, Out]&gt;::new();
+    output.view().to_dram_view(&amp;mut device.tdma, result.view_mut());
     result
 }
 <span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(rolled.topology())?;
-</span><span class="boring">let activation = HbmTensor::&lt;bf16, m![1], m![Tok, Red]&gt;::new();
-</span><span class="boring">let weight = HbmTensor::&lt;bf16, m![1], m![Group, Out, Red]&gt;::new();
+</span><span class="boring">let activation = DramTensor::&lt;bf16, m![1], m![Tok, Red]&gt;::new();
+</span><span class="boring">let weight = DramTensor::&lt;bf16, m![1], m![Group, Out, Red]&gt;::new();
 </span><span class="boring">let _output = launch(rolled, (&amp;mut device, &amp;activation, &amp;weight)).await?;
 </span><span class="boring">
 </span><span class="boring">    Ok(())
 </span><span class="boring">}</span></code></pre>
 <p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/loop-unrolling-rolled-schedule.png" alt="The rolled loop schedules each StoTrf before its matching contraction without cross-iteration overlap."><span class="img-wrapper"><img src="../images/loop-unrolling-rolled-schedule.png" alt="The rolled loop schedules each StoTrf before its matching contraction without cross-iteration overlap."></span></label></p>
-<h3 id="manual-two-stage-software-pipeline-15477-cycles"><a class="header" href="#manual-two-stage-software-pipeline-15477-cycles">Manual two-stage software pipeline: 15,477 cycles</a></h3>
-<p>The manual pipeline places two groups in one loop body.
-This makes <code>Contraction(first)</code> and <code>StoTrf(second)</code> available to the scheduler together.</p>
+<h3 id="manual-two-stage-software-pipeline"><a class="header" href="#manual-two-stage-software-pipeline">Manual two-stage software pipeline</a></h3>
+<p>The manual pipeline issues two preloads before the two contractions in each loop body.
+The first contraction starts while the second preload is still running.</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![allow(incomplete_features)]
 </span><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool)]
 </span><span class="boring">#![register_tool(furiosa_opt)]
@@ -343,9 +347,9 @@ type Slice = m![Tok % 8 # 256];
 #[device(chip = 1)]
 pub fn software_pipelined(
     device: &amp;mut Device,
-    activation: &amp;HbmTensor&lt;bf16, Chip, m![Tok, Red]&gt;,
-    weight: &amp;HbmTensor&lt;bf16, Chip, m![Group, Out, Red]&gt;,
-) -&gt; HbmTensor&lt;bf16, Chip, m![Tok, Group, Out]&gt; {
+    activation: &amp;DramTensor&lt;bf16, Chip, m![Tok, Red]&gt;,
+    weight: &amp;DramTensor&lt;bf16, Chip, m![Group, Out, Red]&gt;,
+) -&gt; DramTensor&lt;bf16, Chip, m![Tok, Group, Out]&gt; {
     let activation: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Red]&gt; = activation.to_dm(&amp;mut device.tdma);
     let weight: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Group, Out, Red]&gt; = weight.to_dm(&amp;mut device.tdma);
     let mut output: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Group, Out]&gt; = DmTensor::new();
@@ -377,7 +381,9 @@ pub fn software_pipelined(
             .contract_packet::&lt;m![1]&gt;()
             .contract_time::&lt;m![1]&gt;()
             .contract_lane::&lt;m![1], m![Out]&gt;(LaneMode::Interleaved)
-            .cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_init()
+            .vector_cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_final()
             .commit_trim::&lt;m![Out]&gt;()
             .commit_view(output.view_mut().tile::&lt;m![Group], 1, m![1 #{!} 20, Out]&gt;(first));
         device
@@ -389,27 +395,30 @@ pub fn software_pipelined(
             .contract_packet::&lt;m![1]&gt;()
             .contract_time::&lt;m![1]&gt;()
             .contract_lane::&lt;m![1], m![Out]&gt;(LaneMode::Interleaved)
-            .cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_init()
+            .vector_cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_final()
             .commit_trim::&lt;m![Out]&gt;()
             .commit_view(output.view_mut().tile::&lt;m![Group], 1, m![1 #{!} 20, Out]&gt;(second));
     }
 
-    let mut result = HbmTensor::&lt;bf16, Chip, m![Tok, Group, Out]&gt;::new();
-    output.view().to_hbm_view(&amp;mut device.tdma, result.view_mut());
+    let mut result = DramTensor::&lt;bf16, Chip, m![Tok, Group, Out]&gt;::new();
+    output.view().to_dram_view(&amp;mut device.tdma, result.view_mut());
     result
 }
 <span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(software_pipelined.topology())?;
-</span><span class="boring">let activation = HbmTensor::&lt;bf16, m![1], m![Tok, Red]&gt;::new();
-</span><span class="boring">let weight = HbmTensor::&lt;bf16, m![1], m![Group, Out, Red]&gt;::new();
+</span><span class="boring">let activation = DramTensor::&lt;bf16, m![1], m![Tok, Red]&gt;::new();
+</span><span class="boring">let weight = DramTensor::&lt;bf16, m![1], m![Group, Out, Red]&gt;::new();
 </span><span class="boring">let _output = launch(software_pipelined, (&amp;mut device, &amp;activation, &amp;weight)).await?;
 </span><span class="boring">
 </span><span class="boring">    Ok(())
 </span><span class="boring">}</span></code></pre>
 <p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/loop-unrolling-software-pipelined-schedule.png" alt="The software-pipelined loop overlaps each current contraction with the next StoTrf."><span class="img-wrapper"><img src="../images/loop-unrolling-software-pipelined-schedule.png" alt="The software-pipelined loop overlaps each current contraction with the next StoTrf."></span></label></p>
-<h3 id="full-unrolling-15086-cycles"><a class="header" href="#full-unrolling-15086-cycles">Full unrolling: 15,086 cycles</a></h3>
-<p><code>#[unroll]</code> exposes all 20 groups without manually pairing them.</p>
+<h3 id="full-unrolling"><a class="header" href="#full-unrolling">Full unrolling</a></h3>
+<p><code>#[unroll]</code> expands the 20 groups in source order.
+In the resulting fixed schedule, each contraction except the last starts alongside the next group’s preload.</p>
 <pre class="playground"><code class="language-rust edition2024"><span class="boring">#![allow(incomplete_features)]
 </span><span class="boring">#![feature(adt_const_params, proc_macro_hygiene, register_tool)]
 </span><span class="boring">#![register_tool(furiosa_opt)]
@@ -427,9 +436,9 @@ type Slice = m![Tok % 8 # 256];
 #[device(chip = 1)]
 pub fn unrolled(
     device: &amp;mut Device,
-    activation: &amp;HbmTensor&lt;bf16, Chip, m![Tok, Red]&gt;,
-    weight: &amp;HbmTensor&lt;bf16, Chip, m![Group, Out, Red]&gt;,
-) -&gt; HbmTensor&lt;bf16, Chip, m![Tok, Group, Out]&gt; {
+    activation: &amp;DramTensor&lt;bf16, Chip, m![Tok, Red]&gt;,
+    weight: &amp;DramTensor&lt;bf16, Chip, m![Group, Out, Red]&gt;,
+) -&gt; DramTensor&lt;bf16, Chip, m![Tok, Group, Out]&gt; {
     let activation: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Red]&gt; = activation.to_dm(&amp;mut device.tdma);
     let weight: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Group, Out, Red]&gt; = weight.to_dm(&amp;mut device.tdma);
     let mut output: DmTensor&lt;bf16, Chip, Cluster, Slice, m![Group, Out]&gt; = DmTensor::new();
@@ -453,26 +462,27 @@ pub fn unrolled(
             .contract_packet::&lt;m![1]&gt;()
             .contract_time::&lt;m![1]&gt;()
             .contract_lane::&lt;m![1], m![Out]&gt;(LaneMode::Interleaved)
-            .cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_init()
+            .vector_cast::&lt;bf16, m![Out # 16]&gt;()
+            .vector_final()
             .commit_trim::&lt;m![Out]&gt;()
             .commit_view(output.view_mut().tile::&lt;m![Group], 1, m![1 #{!} 20, Out]&gt;(g));
     }
 
-    let mut result = HbmTensor::&lt;bf16, Chip, m![Tok, Group, Out]&gt;::new();
-    output.view().to_hbm_view(&amp;mut device.tdma, result.view_mut());
+    let mut result = DramTensor::&lt;bf16, Chip, m![Tok, Group, Out]&gt;::new();
+    output.view().to_dram_view(&amp;mut device.tdma, result.view_mut());
     result
 }
 <span class="boring">#[tokio::main]
 </span><span class="boring">async fn main() -&gt; Result&lt;(), Error&gt; {
 </span><span class="boring">let mut device = Device::new(unrolled.topology())?;
-</span><span class="boring">let activation = HbmTensor::&lt;bf16, m![1], m![Tok, Red]&gt;::new();
-</span><span class="boring">let weight = HbmTensor::&lt;bf16, m![1], m![Group, Out, Red]&gt;::new();
+</span><span class="boring">let activation = DramTensor::&lt;bf16, m![1], m![Tok, Red]&gt;::new();
+</span><span class="boring">let weight = DramTensor::&lt;bf16, m![1], m![Group, Out, Red]&gt;::new();
 </span><span class="boring">let _output = launch(unrolled, (&amp;mut device, &amp;activation, &amp;weight)).await?;
 </span><span class="boring">
 </span><span class="boring">    Ok(())
 </span><span class="boring">}</span></code></pre>
 <p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="../images/loop-unrolling-unrolled-schedule.png" alt="The unrolled loop overlaps the first contraction with the next iteration’s StoTrf."><span class="img-wrapper"><img src="../images/loop-unrolling-unrolled-schedule.png" alt="The unrolled loop overlaps the first contraction with the next iteration’s StoTrf."></span></label></p>
-<p>All captures show cycles 4,000 through 8,000.</p>
 
                     </main>
 

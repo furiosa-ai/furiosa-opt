@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -183,10 +183,10 @@
 <p>Compute \(\text{out}[i] = \text{in}[i] + 1\) for every element of a vector.
 This pattern covers residual and bias addition.</p>
 <h4 id="data-movement"><a class="header" href="#data-movement">Data Movement</a></h4>
-<p>Move the vector from HBM to DM, stream each DM slice through Fetch, Collect, the Vector Engine, and Commit, and move the result from DM back to HBM.</p>
+<p>Move the vector from DRAM to DM, stream each DM slice through Fetch, Collect, the Vector Engine, and Commit, and move the result from DM back to DRAM.</p>
 <pre class="mermaid">flowchart TB
-    HOST[Host] &lt;--&gt;|PCIe DMA| HBM[(HBM)]
-    HBM &lt;--&gt;|Tensor DMA| DM[(DM)]
+    HOST[Host] &lt;--&gt;|PCIe DMA| DRAM[(DRAM)]
+    DRAM &lt;--&gt;|Tensor DMA| DM[(DM)]
 
     subgraph TU[Tensor Unit]
         direction TB
@@ -212,8 +212,8 @@ pub type Cluster = m![1 # 2];
 pub type Slice = m![A / 8 # 256];
 
 #[device(chip = 1)]
-pub fn constant_add_kernel(device: &amp;mut Device, input: &amp;HbmTensor&lt;i32, Chip, m![A]&gt;) -&gt; HbmTensor&lt;i32, Chip, m![A]&gt; {
-    // HBM → DM: split 2048 elements across 256 slices (8 elements per slice)
+pub fn constant_add_kernel(device: &amp;mut Device, input: &amp;DramTensor&lt;i32, Chip, m![A]&gt;) -&gt; DramTensor&lt;i32, Chip, m![A]&gt; {
+    // DRAM → DM: split 2048 elements across 256 slices (8 elements per slice)
     let dm = input.to_dm::&lt;Cluster, Slice, m![A % 8]&gt;(&amp;mut device.tdma);
 
     let result = device
@@ -234,11 +234,11 @@ pub fn constant_add_kernel(device: &amp;mut Device, input: &amp;HbmTensor&lt;i32
         .commit_trim::&lt;m![A % 8]&gt;()
         .commit::&lt;m![A % 8]&gt;();
 
-    // DM → HBM
-    result.to_hbm(&amp;mut device.tdma)
+    // DM → DRAM
+    result.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <h4 id="host-program-and-oracle"><a class="header" href="#host-program-and-oracle">Host Program and Oracle</a></h4>
-<p>The host program creates input, uploads it to HBM, launches the device function, and compares the result with the host equation in its test.</p>
+<p>The host program creates input, uploads it to DRAM, launches the device function, and compares the result with the host equation in its test.</p>
 <p>Base-template host program and oracle: <code>src/constant_add.rs</code>.</p>
 <pre><code class="language-rust ignore">use furiosa_opt_std::prelude::*;
 use {{ crate_name }}::kernel::constant_add_kernel::{A, constant_add_kernel};
@@ -250,8 +250,8 @@ async fn main() -&gt; eyre::Result&lt;()&gt; {
     let mut device = Device::new(constant_add_kernel.topology())?;
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::&lt;i32, m![A]&gt;::rand(&amp;mut rng);
-    let in_hbm = input.to_hbm(&amp;mut device.pdma).await?;
-    let _out_hbm = launch(constant_add_kernel, (&amp;mut device, &amp;in_hbm)).await?;
+    let in_dram = input.to_dram(&amp;mut device.pdma).await?;
+    let _out_dram = launch(constant_add_kernel, (&amp;mut device, &amp;in_dram)).await?;
     println!("Constant Add: kernel ran");
 
     Ok(())
@@ -267,15 +267,15 @@ mod tests {
 
         let mut rng = SmallRng::seed_from_u64(42);
         let input = HostTensor::&lt;i32, m![A]&gt;::rand(&amp;mut rng);
-        let in_hbm = input.to_hbm(&amp;mut device.pdma).await?;
+        let in_dram = input.to_dram(&amp;mut device.pdma).await?;
 
         // Reference: out[i] = in[i] + 1.
         let in_buf: Vec&lt;i32&gt; = input.into_vec();
         let expected: Vec&lt;i32&gt; = in_buf.iter().map(|&amp;x| x.wrapping_add(1)).collect();
 
-        let out_hbm = launch(constant_add_kernel, (&amp;mut device, &amp;in_hbm)).await?;
+        let out_dram = launch(constant_add_kernel, (&amp;mut device, &amp;in_dram)).await?;
 
-        let actual: Vec&lt;i32&gt; = out_hbm.to_host::&lt;m![A]&gt;(&amp;mut device.pdma).await?.into_vec();
+        let actual: Vec&lt;i32&gt; = out_dram.to_host::&lt;m![A]&gt;(&amp;mut device.pdma).await?.into_vec();
         for (i, (&amp;e, &amp;a)) in expected.iter().zip(&amp;actual).enumerate() {
             assert_eq!(e, a, "constant_add mismatch at i={i}: expected {e}, actual {a}");
         }
@@ -291,7 +291,7 @@ mod tests {
 <tr><th>Level</th><th>Count (RNGD)</th><th>Role</th></tr>
 </thead>
 <tbody>
-<tr><td><code>Chip</code></td><td>System-dependent</td><td>Top-level unit that holds HBM.</td></tr>
+<tr><td><code>Chip</code></td><td>System-dependent</td><td>Top-level unit that holds DRAM.</td></tr>
 <tr><td><code>Cluster</code></td><td>Two per chip</td><td>Group of 256 slices.</td></tr>
 <tr><td><code>Slice</code></td><td>256 per cluster</td><td>One Tensor Unit.</td></tr>
 <tr><td><code>Lane</code></td><td>Eight per slice</td><td>One row of the Contraction Engine MAC array.</td></tr>
@@ -314,7 +314,7 @@ Each element of <code>A</code> has one well-defined position in one slice.</p>
 A tiled kernel uses them together, as in <code>m![B / 2048 = 1 # 2, B % 2048]</code>, which picks one block and covers every position within it.
 See <a href="../mapping-tensors/mapping-expressions.html#tiling">Tiling</a> for the general rule.</p>
 <p>Tensor Unit tensors also use <code>Time</code> for pipeline iterations and <code>Packet</code> for elements within an iteration.
-The Tensor Unit pipeline is Fetch → Switch → Collect → Contraction → Vector → Cast → Transpose → Commit.
+The Tensor Unit pipeline is Fetch → Switch → Collect → Contraction → Vector → Transpose → Commit.
 The Switch Engine connects slices while most stages operate independently within a slice.</p>
 <div class="table-wrapper">
 <table>
@@ -322,7 +322,7 @@ The Switch Engine connects slices while most stages operate independently within
 <tr><th>Type</th><th>Location</th><th>Capacity (RNGD)</th><th>Role</th></tr>
 </thead>
 <tbody>
-<tr><td><code>HbmTensor</code></td><td>On-package</td><td>48 GB and 1.5 TB/s</td><td>Long-term weight and activation storage.</td></tr>
+<tr><td><code>DramTensor</code></td><td>On-package</td><td>48 GB and 1.5 TB/s</td><td>Long-term weight and activation storage.</td></tr>
 <tr><td><code>DmTensor</code></td><td>On-chip SRAM</td><td>256 MB total and 512 KB per slice</td><td>Primary working memory.</td></tr>
 <tr><td><code>SpmTensor</code></td><td>On-chip scratchpad</td><td>4 KB per PE and four PEs per cluster</td><td>Staging for small, reread values such as gather indices.</td></tr>
 <tr><td><code>TrfTensor</code></td><td>On-chip SRAM</td><td>8 KB per lane and eight lanes per slice</td><td>Contraction Engine register file.</td></tr>
@@ -342,8 +342,8 @@ This pattern covers gate scaling, GLU, and attention scaling.</p>
 <p>The <code>sub</code> context preloads <code>rhs</code> into the VRF while the <code>main</code> context streams <code>lhs</code> and reads the VRF on every Vector Engine cycle.
 The two DM regions must not overlap.</p>
 <pre class="mermaid">flowchart TB
-    LHS_HBM[(lhs HBM)] --&gt;|Tensor DMA| LHS_DM[(lhs DM)]
-    RHS_HBM[(rhs HBM)] --&gt;|Tensor DMA| RHS_DM[(rhs DM)]
+    LHS_DRAM[(lhs DRAM)] --&gt;|Tensor DMA| LHS_DM[(lhs DM)]
+    RHS_DRAM[(rhs DRAM)] --&gt;|Tensor DMA| RHS_DM[(rhs DM)]
 
     subgraph sub[sub context]
         direction LR
@@ -359,7 +359,7 @@ The two DM regions must not overlap.</p>
     LHS_DM --&gt; mFE
     VRF --&gt; VE
     CM --&gt; OUT_DM[(result DM)]
-    OUT_DM --&gt;|Tensor DMA| OUT_HBM[(HBM)]
+    OUT_DM --&gt;|Tensor DMA| OUT_DRAM[(DRAM)]
 </pre>
 
 <p>Every device kernel has <code>device.main</code> and <code>device.sub</code> execution contexts on separate hardware resources.
@@ -383,10 +383,10 @@ pub type Slice = m![A / 8 # 256];
 #[device(chip = 1)]
 pub fn elementwise_mul_kernel(
     device: &amp;mut Device,
-    lhs: &amp;HbmTensor&lt;i32, Chip, m![A]&gt;,
-    rhs: &amp;HbmTensor&lt;i32, Chip, m![A]&gt;,
-) -&gt; HbmTensor&lt;i32, Chip, m![A]&gt; {
-    // Move both operands from HBM to DM (DM placement is assigned automatically).
+    lhs: &amp;DramTensor&lt;i32, Chip, m![A]&gt;,
+    rhs: &amp;DramTensor&lt;i32, Chip, m![A]&gt;,
+) -&gt; DramTensor&lt;i32, Chip, m![A]&gt; {
+    // Move both operands from DRAM to DM (DM placement is assigned automatically).
     let lhs_dm = lhs.to_dm::&lt;Cluster, Slice, m![A % 8]&gt;(&amp;mut device.tdma);
     let rhs_dm = rhs.to_dm::&lt;Cluster, Slice, m![A % 8]&gt;(&amp;mut device.tdma);
 
@@ -408,12 +408,12 @@ pub fn elementwise_mul_kernel(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         // Each slice multiplies its 8 lhs elements by the matching 8 rhs elements in VRF
-        .vector_fxp(FxpBinaryOp::MulInt, &amp;rhs_vrf)
+        .vector_fxp(FxpBinaryOp::MulInt, rhs_vrf.view())
         .vector_final()
         .commit_trim::&lt;m![A % 8]&gt;()
         .commit::&lt;m![A % 8]&gt;();
 
-    result.to_hbm(&amp;mut device.tdma)
+    result.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <h4 id="host-program-and-oracle-1"><a class="header" href="#host-program-and-oracle-1">Host Program and Oracle</a></h4>
 <p>Base-template host program and oracle: <code>src/elementwise_mul.rs</code>.</p>
@@ -428,9 +428,9 @@ async fn main() -&gt; eyre::Result&lt;()&gt; {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::&lt;i32, m![A]&gt;::rand(&amp;mut rng);
     let rhs = HostTensor::&lt;i32, m![A]&gt;::rand(&amp;mut rng);
-    let lhs_hbm = lhs.to_hbm(&amp;mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&amp;mut device.pdma).await?;
-    let _out_hbm = launch(elementwise_mul_kernel, (&amp;mut device, &amp;lhs_hbm, &amp;rhs_hbm)).await?;
+    let lhs_dram = lhs.to_dram(&amp;mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&amp;mut device.pdma).await?;
+    let _out_dram = launch(elementwise_mul_kernel, (&amp;mut device, &amp;lhs_dram, &amp;rhs_dram)).await?;
     println!("Elementwise Mul: kernel ran");
 
     Ok(())
@@ -448,17 +448,17 @@ mod tests {
         let lhs = HostTensor::&lt;i32, m![A]&gt;::rand(&amp;mut rng);
         let rhs = HostTensor::&lt;i32, m![A]&gt;::rand(&amp;mut rng);
 
-        let lhs_hbm = lhs.to_hbm(&amp;mut device.pdma).await?;
-        let rhs_hbm = rhs.to_hbm(&amp;mut device.pdma).await?;
+        let lhs_dram = lhs.to_dram(&amp;mut device.pdma).await?;
+        let rhs_dram = rhs.to_dram(&amp;mut device.pdma).await?;
 
         // Reference: out[i] = lhs[i] * rhs[i].
         let lhs_buf: Vec&lt;i32&gt; = lhs.into_vec();
         let rhs_buf: Vec&lt;i32&gt; = rhs.into_vec();
         let expected: Vec&lt;i32&gt; = lhs_buf.iter().zip(&amp;rhs_buf).map(|(&amp;a, &amp;b)| a.wrapping_mul(b)).collect();
 
-        let out_hbm = launch(elementwise_mul_kernel, (&amp;mut device, &amp;lhs_hbm, &amp;rhs_hbm)).await?;
+        let out_dram = launch(elementwise_mul_kernel, (&amp;mut device, &amp;lhs_dram, &amp;rhs_dram)).await?;
 
-        let actual: Vec&lt;i32&gt; = out_hbm.to_host::&lt;m![A]&gt;(&amp;mut device.pdma).await?.into_vec();
+        let actual: Vec&lt;i32&gt; = out_dram.to_host::&lt;m![A]&gt;(&amp;mut device.pdma).await?.into_vec();
         for (i, (&amp;e, &amp;a)) in expected.iter().zip(&amp;actual).enumerate() {
             assert_eq!(e, a, "elementwise_mul mismatch at i={i}: expected {e}, actual {a}");
         }
@@ -480,7 +480,7 @@ Both operands feed the per-lane multiplier.
 <code>.contract_packet()</code> reduces products spatially through the hardware reduction tree.
 <code>.contract_time::&lt;m![1]&gt;()</code> accumulates across time and produces one scalar per slice.
 <code>.contract_lane()</code> folds the lanes, which is trivial when <code>Lane = m![1]</code>.
-<code>.cast()</code> converts the <code>f32</code> accumulator to <code>bf16</code>.</p>
+<code>.vector_cast()</code> converts the <code>f32</code> accumulator to <code>bf16</code>.</p>
 <p>Contraction performs multiply-and-accumulate over many terms and needs a widened type.
 Contraction widens <code>i4</code> and <code>i8</code> to <code>i32</code>, and it widens <code>fp8</code> and <code>bf16</code> to <code>f32</code>.
 The annotations on <code>.align()</code> and <code>.contract()</code> select that widened type.</p>
@@ -499,10 +499,10 @@ pub type Lane = m![1]; // No lane parallelism
 #[device(chip = 1)]
 pub fn dot_product_kernel(
     device: &amp;mut Device,
-    lhs: &amp;HbmTensor&lt;bf16, Chip, m![A]&gt;,
-    rhs: &amp;HbmTensor&lt;bf16, Chip, m![A]&gt;,
-) -&gt; HbmTensor&lt;bf16, Chip, m![1]&gt; {
-    // HBM → DM
+    lhs: &amp;DramTensor&lt;bf16, Chip, m![A]&gt;,
+    rhs: &amp;DramTensor&lt;bf16, Chip, m![A]&gt;,
+) -&gt; DramTensor&lt;bf16, Chip, m![1]&gt; {
+    // DRAM → DM
     let lhs: DmTensor&lt;bf16, Chip, Cluster, Slice, m![A]&gt; = lhs.to_dm(&amp;mut device.tdma);
     let rhs: DmTensor&lt;bf16, Chip, Cluster, Slice, m![A]&gt; = rhs.to_dm(&amp;mut device.tdma);
 
@@ -525,12 +525,14 @@ pub fn dot_product_kernel(
         .contract_packet::&lt;m![1]&gt;()
         .contract_time::&lt;m![1]&gt;()
         .contract_lane::&lt;m![1], m![1 # 8]&gt;(LaneMode::Interleaved)
-        .cast::&lt;bf16, m![1 # 16]&gt;() // cast f32 accumulator output back to bf16
+        .vector_init()
+        .vector_cast::&lt;bf16, m![1 # 16]&gt;()
+        .vector_final()
         .commit_trim::&lt;m![1 # 8]&gt;()
         .commit();
 
-    // DM → HBM
-    result.to_hbm(&amp;mut device.tdma)
+    // DM → DRAM
+    result.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <h4 id="host-program-and-oracle-2"><a class="header" href="#host-program-and-oracle-2">Host Program and Oracle</a></h4>
 <p>Base-template host program and oracle: <code>src/dot_product.rs</code>.</p>
@@ -545,9 +547,9 @@ async fn main() -&gt; eyre::Result&lt;()&gt; {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::&lt;bf16, m![A]&gt;::rand(&amp;mut rng);
     let rhs = HostTensor::&lt;bf16, m![A]&gt;::rand(&amp;mut rng);
-    let lhs_hbm = lhs.to_hbm(&amp;mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&amp;mut device.pdma).await?;
-    let _out_hbm = device.launch(dot_product_kernel, (&amp;lhs_hbm, &amp;rhs_hbm)).await?;
+    let lhs_dram = lhs.to_dram(&amp;mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&amp;mut device.pdma).await?;
+    let _out_dram = device.launch(dot_product_kernel, (&amp;lhs_dram, &amp;rhs_dram)).await?;
     println!("Dot Product: kernel ran");
 
     Ok(())
@@ -565,8 +567,8 @@ mod tests {
         let lhs = HostTensor::&lt;bf16, m![A]&gt;::rand(&amp;mut rng);
         let rhs = HostTensor::&lt;bf16, m![A]&gt;::rand(&amp;mut rng);
 
-        let lhs_hbm = lhs.to_hbm(&amp;mut device.pdma).await?;
-        let rhs_hbm = rhs.to_hbm(&amp;mut device.pdma).await?;
+        let lhs_dram = lhs.to_dram(&amp;mut device.pdma).await?;
+        let rhs_dram = rhs.to_dram(&amp;mut device.pdma).await?;
 
         // Reference: sum_i lhs[i] * rhs[i] in f32, then round to bf16.
         let lhs_buf: Vec&lt;bf16&gt; = lhs.into_vec();
@@ -578,9 +580,9 @@ mod tests {
             .sum();
         let expected = bf16::from_f32(expected_f32);
 
-        let out_hbm = device.launch(dot_product_kernel, (&amp;lhs_hbm, &amp;rhs_hbm)).await?;
+        let out_dram = device.launch(dot_product_kernel, (&amp;lhs_dram, &amp;rhs_dram)).await?;
 
-        let actual_buf: Vec&lt;bf16&gt; = out_hbm.to_host::&lt;m![1]&gt;(&amp;mut device.pdma).await?.into_vec();
+        let actual_buf: Vec&lt;bf16&gt; = out_dram.to_host::&lt;m![1]&gt;(&amp;mut device.pdma).await?.into_vec();
         if let Some(&amp;actual) = actual_buf.first() {
             let diff = (f32::from(actual) - f32::from(expected)).abs();
             let tol = (0.02 * f32::from(expected).abs()).max(0.5);
@@ -617,10 +619,10 @@ pub type Lane = m![1];
 #[device(chip = 1)]
 pub fn gemv_kernel(
     device: &amp;mut Device,
-    matrix: &amp;HbmTensor&lt;bf16, Chip, m![I, J]&gt;,
-    vector: &amp;HbmTensor&lt;bf16, Chip, m![J]&gt;,
-) -&gt; HbmTensor&lt;bf16, Chip, m![I]&gt; {
-    // Move data from HBM to DM
+    matrix: &amp;DramTensor&lt;bf16, Chip, m![I, J]&gt;,
+    vector: &amp;DramTensor&lt;bf16, Chip, m![J]&gt;,
+) -&gt; DramTensor&lt;bf16, Chip, m![I]&gt; {
+    // Move data from DRAM to DM
     let matrix: DmTensor&lt;bf16, Chip, Cluster, Slice, m![J]&gt; = matrix.to_dm(&amp;mut device.tdma);
     let vector: DmTensor&lt;bf16, Chip, Cluster, Slice, m![J]&gt; = vector.to_dm(&amp;mut device.tdma);
 
@@ -644,12 +646,14 @@ pub fn gemv_kernel(
         .contract_packet::&lt;m![1]&gt;()
         .contract_time::&lt;m![1]&gt;()
         .contract_lane::&lt;m![1], m![1 # 8]&gt;(LaneMode::Interleaved)
-        .cast::&lt;bf16, m![1 # 16]&gt;()
+        .vector_init()
+        .vector_cast::&lt;bf16, m![1 # 16]&gt;()
+        .vector_final()
         .commit_trim::&lt;m![1 # 4]&gt;()
         .commit();
 
-    // Transfer result to HBM
-    result.to_hbm(&amp;mut device.tdma)
+    // Transfer result to DRAM
+    result.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <h4 id="host-program-and-oracle-3"><a class="header" href="#host-program-and-oracle-3">Host Program and Oracle</a></h4>
 <p>Base-template host program and oracle: <code>src/gemv.rs</code>.</p>
@@ -664,9 +668,9 @@ async fn main() -&gt; eyre::Result&lt;()&gt; {
     let mut rng = SmallRng::seed_from_u64(42);
     let matrix = HostTensor::&lt;bf16, m![I, J]&gt;::rand(&amp;mut rng);
     let vector = HostTensor::&lt;bf16, m![J]&gt;::rand(&amp;mut rng);
-    let matrix_hbm = matrix.to_hbm(&amp;mut device.pdma).await?;
-    let vector_hbm = vector.to_hbm(&amp;mut device.pdma).await?;
-    let _out_hbm = launch(gemv_kernel, (&amp;mut device, &amp;matrix_hbm, &amp;vector_hbm)).await?;
+    let matrix_dram = matrix.to_dram(&amp;mut device.pdma).await?;
+    let vector_dram = vector.to_dram(&amp;mut device.pdma).await?;
+    let _out_dram = launch(gemv_kernel, (&amp;mut device, &amp;matrix_dram, &amp;vector_dram)).await?;
     println!("GEMV: kernel ran");
 
     Ok(())
@@ -684,8 +688,8 @@ mod tests {
         let matrix = HostTensor::&lt;bf16, m![I, J]&gt;::rand(&amp;mut rng);
         let vector = HostTensor::&lt;bf16, m![J]&gt;::rand(&amp;mut rng);
 
-        let matrix_hbm = matrix.to_hbm(&amp;mut device.pdma).await?;
-        let vector_hbm = vector.to_hbm(&amp;mut device.pdma).await?;
+        let matrix_dram = matrix.to_dram(&amp;mut device.pdma).await?;
+        let vector_dram = vector.to_dram(&amp;mut device.pdma).await?;
 
         // Reference: y[i] = sum_j matrix[i, j] * vector[j] in f32, rounded to bf16.
         let mat_buf: Vec&lt;bf16&gt; = matrix.into_vec();
@@ -702,9 +706,9 @@ mod tests {
             })
             .collect();
 
-        let out_hbm = launch(gemv_kernel, (&amp;mut device, &amp;matrix_hbm, &amp;vector_hbm)).await?;
+        let out_dram = launch(gemv_kernel, (&amp;mut device, &amp;matrix_dram, &amp;vector_dram)).await?;
 
-        let actual: Vec&lt;bf16&gt; = out_hbm.to_host::&lt;m![I]&gt;(&amp;mut device.pdma).await?.into_vec();
+        let actual: Vec&lt;bf16&gt; = out_dram.to_host::&lt;m![I]&gt;(&amp;mut device.pdma).await?.into_vec();
         for (i, (&amp;e, &amp;a)) in expected.iter().zip(&amp;actual).enumerate() {
             let diff = (f32::from(a) - f32::from(e)).abs();
             let tol = (0.02 * f32::from(e).abs()).max(0.5);
@@ -742,10 +746,10 @@ pub type Lane = m![J % 8];
 #[device(chip = 1)]
 pub fn gemm_kernel(
     device: &amp;mut Device,
-    a: &amp;HbmTensor&lt;bf16, Chip, m![I, K]&gt;,
-    b: &amp;HbmTensor&lt;bf16, Chip, m![J, K]&gt;,
-) -&gt; HbmTensor&lt;bf16, Chip, m![I, J]&gt; {
-    // Move data from HBM to DM
+    a: &amp;DramTensor&lt;bf16, Chip, m![I, K]&gt;,
+    b: &amp;DramTensor&lt;bf16, Chip, m![J, K]&gt;,
+) -&gt; DramTensor&lt;bf16, Chip, m![I, J]&gt; {
+    // Move data from DRAM to DM
     let a: DmTensor&lt;bf16, Chip, Cluster, Slice, m![I % 32, K]&gt; = a.to_dm(&amp;mut device.tdma);
     let b: DmTensor&lt;bf16, Chip, Cluster, Slice, m![J % 32, K]&gt; = b.to_dm(&amp;mut device.tdma);
 
@@ -772,12 +776,14 @@ pub fn gemm_kernel(
         .contract_packet::&lt;m![1]&gt;()
         .contract_time::&lt;m![I % 32, J / 8 % 4]&gt;()
         .contract_lane::&lt;m![I % 32, J / 8 % 4], m![J % 8]&gt;(LaneMode::Interleaved)
-        .cast::&lt;bf16, m![J % 8 # 16]&gt;()
+        .vector_init()
+        .vector_cast::&lt;bf16, m![J % 8 # 16]&gt;()
+        .vector_final()
         .commit_trim::&lt;m![J % 8]&gt;()
         .commit();
 
-    // Transfer result to HBM
-    result.to_hbm(&amp;mut device.tdma)
+    // Transfer result to DRAM
+    result.to_dram(&amp;mut device.tdma)
 }</code></pre>
 <h4 id="host-program-and-oracle-4"><a class="header" href="#host-program-and-oracle-4">Host Program and Oracle</a></h4>
 <p>Base-template host program and oracle: <code>src/gemm.rs</code>.</p>
@@ -792,9 +798,9 @@ async fn main() -&gt; eyre::Result&lt;()&gt; {
     let mut rng = SmallRng::seed_from_u64(42);
     let a = HostTensor::&lt;bf16, m![I, K]&gt;::rand(&amp;mut rng);
     let b = HostTensor::&lt;bf16, m![J, K]&gt;::rand(&amp;mut rng);
-    let a_hbm = a.to_hbm(&amp;mut device.pdma).await?;
-    let b_hbm = b.to_hbm(&amp;mut device.pdma).await?;
-    let _out_hbm = launch(gemm_kernel, (&amp;mut device, &amp;a_hbm, &amp;b_hbm)).await?;
+    let a_dram = a.to_dram(&amp;mut device.pdma).await?;
+    let b_dram = b.to_dram(&amp;mut device.pdma).await?;
+    let _out_dram = launch(gemm_kernel, (&amp;mut device, &amp;a_dram, &amp;b_dram)).await?;
     println!("GEMM: kernel ran");
 
     Ok(())
@@ -812,8 +818,8 @@ mod tests {
         let a = HostTensor::&lt;bf16, m![I, K]&gt;::rand(&amp;mut rng);
         let b = HostTensor::&lt;bf16, m![J, K]&gt;::rand(&amp;mut rng);
 
-        let a_hbm = a.to_hbm(&amp;mut device.pdma).await?;
-        let b_hbm = b.to_hbm(&amp;mut device.pdma).await?;
+        let a_dram = a.to_dram(&amp;mut device.pdma).await?;
+        let b_dram = b.to_dram(&amp;mut device.pdma).await?;
 
         // Reference: C[i, j] = sum_k A[i, k] * B[j, k] in f32, rounded to bf16.
         let a_buf: Vec&lt;bf16&gt; = a.into_vec();
@@ -832,9 +838,9 @@ mod tests {
             })
             .collect();
 
-        let out_hbm = launch(gemm_kernel, (&amp;mut device, &amp;a_hbm, &amp;b_hbm)).await?;
+        let out_dram = launch(gemm_kernel, (&amp;mut device, &amp;a_dram, &amp;b_dram)).await?;
 
-        let actual: Vec&lt;bf16&gt; = out_hbm.to_host::&lt;m![I, J]&gt;(&amp;mut device.pdma).await?.into_vec();
+        let actual: Vec&lt;bf16&gt; = out_dram.to_host::&lt;m![I, J]&gt;(&amp;mut device.pdma).await?.into_vec();
         for (idx, (&amp;e, &amp;av)) in expected.iter().zip(&amp;actual).enumerate() {
             let diff = (f32::from(av) - f32::from(e)).abs();
             let tol = (0.05 * f32::from(e).abs()).max(1.0);

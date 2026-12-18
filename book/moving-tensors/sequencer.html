@@ -37,10 +37,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-20102c56.js";
+            window.path_to_searchindex_js = "../searchindex-456542ac.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-369b31d2.js"></script>
+        <script src="../toc-b3408339.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -182,13 +182,13 @@ Mappings and packet sizes are the author-facing controls.</p>
 <p>Sequencer mechanics explain the loops, strides, access sizes, and lifetimes shared by Fetch, Commit, and DMA.
 The pseudo-type examples introduce the model; Access Size and Architecture explain the concrete engine behavior.
 The Fetch and Commit Engines each use one sequencer to address DM.
-The DMA Engine chains a read sequencer and a write sequencer to move data among DM and HBM without intermediate buffers.</p>
+The DMA Engine chains a read sequencer and a write sequencer to move data among DM and DRAM without intermediate buffers.</p>
 <h2 id="interface"><a class="header" href="#interface">Interface</a></h2>
 <p><code>MemTensor</code> and <code>StreamTensor</code> are teaching-only pseudo types that isolate the buffer-to-stream pattern, so this section can explain sequencer mechanics without introducing every engine type.
-The real engine APIs use different types (<code>DmTensor</code>, <code>HbmTensor</code>, <code>TuTensor</code>, …), but every concrete pair maps onto the same <code>MemTensor</code> → <code>StreamTensor</code> shape illustrated below.</p>
+The real engine APIs use different types (<code>DmTensor</code>, <code>DramTensor</code>, <code>TuTensor</code>, …), but every concrete pair maps onto the same <code>MemTensor</code> → <code>StreamTensor</code> shape illustrated below.</p>
 <p><code>MemTensor</code> holds data in some memory mapping <code>Buf</code>.
-DM, SPM, and HBM tensors play this role in the public API.</p>
-<p>The DMA Engine chains a read sequencer and a write sequencer to move data among DM, SPM, and HBM without intermediate buffers.</p>
+DM, SPM, and DRAM tensors play this role in the public API.</p>
+<p>The DMA Engine chains a read sequencer and a write sequencer to move data among DM, SPM, and DRAM without intermediate buffers.</p>
 <pre><code class="language-rust ignore">/// A generic buffer-backed tensor.
 /// Anything that holds data in a memory `Buf` and can be streamed in or out.
 #[derive(Debug)]
