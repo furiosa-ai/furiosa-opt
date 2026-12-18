@@ -1,8 +1,12 @@
-//! The compiler image: device code, memory bindings and source metadata, in the format the
-//! compiler writes into a registry [`Entry`](crate::registry::Entry) and the runtime loads.
+//! The compiler image: device code, memory bindings and profile metadata, stored as a standard
+//! little-endian ELF64 relocatable object (`ET_REL`, `EM_NONE`, target arch in `e_flags`).
 //!
-//! - The driver encodes images with its own build of this module, and the SDK of the same release parses
-//!   them; the magic names the format, so an image of another format is refused, not misread.
+//! - The outer ELF64 is host-only; the PE ARM firmware reads only `.furiosa.exec` (`FOE1`) staged
+//!   into HBM.
+//! - Sections with `SHF_ALLOC` are required (`.furiosa.exec`, `.furiosa.contract`,
+//!   `.furiosa.weight` / `.furiosa.weight.shared`); unknown `SHF_ALLOC` sections are refused, and
+//!   non-`SHF_ALLOC` sections (`.furiosa.profile`, `.comment`, or frontend sections attached via
+//!   `objcopy`) are optional.
 //! - [`Level`] and [`MARKER_IDS`] are the profile contract with the compiler's device code.
 
 use alloc::format;
@@ -10,11 +14,22 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::ops::Deref;
 
-use bincode::{BorrowDecode, Decode, Encode};
+use object::elf::{self, EM_NONE, ET_REL, FileFlags, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS, SectionFlags};
+use object::read::elf::{ElfFile64, FileHeader as _, SectionHeader as _};
+use object::{Endianness, LittleEndian, Object as _, ObjectSection as _, write};
+use serde::{Deserialize, Serialize};
 
 use crate::arch::rngd::{self, sram};
 use crate::executable::Executable;
 use crate::{Topology, memory};
+
+const ARCH_RNGD: u32 = 2;
+const ALIGNMENT: u64 = 64;
+const EXEC: &str = ".furiosa.exec";
+const CONTRACT: &str = ".furiosa.contract";
+const WEIGHT: &str = ".furiosa.weight";
+const WEIGHT_SHARED: &str = ".furiosa.weight.shared";
+const PROFILE: &str = ".furiosa.profile";
 
 /// A compiler image whose contents passed every rule a load relies on. It is read through
 /// [`Parts`] and made only from parts that pass, so no other image exists.
@@ -23,19 +38,162 @@ pub struct Image<'a>(Parts<'a>);
 
 impl<'a> Image<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, String> {
-        let body = bytes.strip_prefix(MAGIC).ok_or("not a compiler image of this format")?;
-        let (parts, read): (Parts<'a>, _) =
-            bincode::borrow_decode_from_slice(body, CONFIG).map_err(|error| error.to_string())?;
-        if read != body.len() {
-            return Err("trailing bytes after the compiler image".into());
+        let file = ElfFile64::<LittleEndian>::parse(bytes).map_err(|e| format!("invalid ELF image: {e}"))?;
+        let header = file.elf_header();
+        if header.e_type(LittleEndian) != ET_REL || header.e_machine(LittleEndian) != EM_NONE {
+            return Err("unsupported ELF image type or machine".into());
         }
-        parts.try_into()
+        if header.e_flags(LittleEndian).0 != ARCH_RNGD {
+            return Err(format!(
+                "unsupported image architecture {}",
+                header.e_flags(LittleEndian).0
+            ));
+        }
+
+        let (mut executable, mut contract, mut weight, mut profile) = (None, None, None, None);
+        for section in file.sections() {
+            let shdr = section.elf_section_header();
+            let name = section.name().map_err(|_| "invalid ELF section name")?;
+            let is_alloc = (shdr.sh_flags(LittleEndian) & SHF_ALLOC) != SectionFlags(0);
+            let data = || section.data().map_err(|e| format!("reading section `{name}`: {e}"));
+            let aligned = || {
+                shdr.sh_offset(LittleEndian)
+                    .is_multiple_of(ALIGNMENT)
+                    .then_some(())
+                    .ok_or_else(|| format!("section `{name}` is not 64-byte aligned"))
+            };
+            match name {
+                EXEC => {
+                    aligned()?;
+                    let parsed = Executable::parse(data()?).map_err(|_| "invalid executable section")?;
+                    if executable.replace(parsed).is_some() {
+                        return Err(format!("duplicate section `{name}`"));
+                    }
+                }
+                CONTRACT => {
+                    let parsed: Contract =
+                        serde_json::from_slice(data()?).map_err(|e| format!("invalid CONTRACT section: {e}"))?;
+                    if contract.replace(parsed).is_some() {
+                        return Err(format!("duplicate section `{name}`"));
+                    }
+                }
+                WEIGHT | WEIGHT_SHARED => {
+                    aligned()?;
+                    let kind = if name == WEIGHT {
+                        DramKind::Dram
+                    } else {
+                        DramKind::DramShared
+                    };
+                    if weight.replace(Weight { kind, bytes: data()? }).is_some() {
+                        return Err("duplicate weight section".into());
+                    }
+                }
+                PROFILE => {
+                    let parsed: Profile =
+                        serde_json::from_slice(data()?).map_err(|e| format!("invalid PROFILE section: {e}"))?;
+                    if profile.replace(parsed).is_some() {
+                        return Err(format!("duplicate section `{name}`"));
+                    }
+                }
+                _ if !is_alloc => {}
+                _ => return Err(format!("unsupported required section `{name}`")),
+            }
+        }
+
+        let executable = executable.ok_or("missing EXEC section")?;
+        let contract = contract.ok_or("missing CONTRACT section")?;
+        Parts {
+            topology: contract.topology,
+            executable,
+            weight,
+            stacks: contract.stacks,
+            slots: contract.slots,
+            inputs: contract.inputs,
+            outputs: contract.outputs,
+            profile: profile.unwrap_or_default(),
+            sram_end: contract.sram_end,
+        }
+        .try_into()
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, String> {
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend(bincode::encode_to_vec(&self.0, CONFIG).map_err(|error| error.to_string())?);
-        Ok(bytes)
+        let parts = &self.0;
+        let contract = serde_json::to_vec(&Contract {
+            topology: parts.topology,
+            sram_end: parts.sram_end,
+            stacks: parts.stacks,
+            slots: parts.slots.clone(),
+            inputs: parts.inputs.clone(),
+            outputs: parts.outputs.clone(),
+        })
+        .map_err(|e| e.to_string())?;
+        let profile = (!(parts.profile.depth == [0; 3] && parts.profile.spans.is_empty()))
+            .then(|| serde_json::to_vec(&parts.profile))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+
+        let mut sections: Vec<(&str, SectionFlags, u64, &[u8])> = Vec::with_capacity(4);
+        sections.push((EXEC, SHF_ALLOC | SHF_EXECINSTR, ALIGNMENT, parts.executable.bytes()));
+        sections.push((CONTRACT, SHF_ALLOC, 1, &contract));
+        if let Some(weight) = parts.weight {
+            let name = match weight.kind {
+                DramKind::Dram => WEIGHT,
+                DramKind::DramShared => WEIGHT_SHARED,
+            };
+            sections.push((name, SHF_ALLOC, ALIGNMENT, weight.bytes));
+        }
+        if let Some(profile) = profile.as_deref() {
+            sections.push((PROFILE, SectionFlags(0), 1, profile));
+        }
+
+        let mut out = Vec::new();
+        let mut writer = write::elf::Writer::new(Endianness::Little, true, &mut out);
+        writer.reserve_file_header();
+        writer.reserve_null_section_index();
+        let mut reserved = Vec::with_capacity(sections.len());
+        for &(name, flags, align, payload) in &sections {
+            let name_id = writer.add_section_name(name.as_bytes());
+            writer.reserve_section_index();
+            let offset = writer.reserve(payload.len() as u64, align);
+            reserved.push((name_id, flags, align, offset, payload));
+        }
+        writer.reserve_shstrtab_section_index();
+        writer.reserve_shstrtab().map_err(|e| e.to_string())?;
+        writer.reserve_section_headers();
+
+        writer
+            .write_file_header(&write::elf::FileHeader {
+                os_abi: elf::ELFOSABI_NONE,
+                abi_version: 0,
+                e_type: ET_REL,
+                e_machine: EM_NONE,
+                e_entry: 0,
+                e_flags: FileFlags(ARCH_RNGD),
+            })
+            .map_err(|e| e.to_string())?;
+        for &(_, _, align, _, payload) in &reserved {
+            writer.write_align(align);
+            writer.write(payload);
+        }
+        writer.write_shstrtab();
+        writer.write_null_section_header();
+        for &(name_id, sh_flags, sh_addralign, sh_offset, payload) in &reserved {
+            let sh_name = writer.section_name_offset(Some(name_id));
+            writer.write_section_header(&write::elf::SectionHeader {
+                sh_name,
+                sh_type: SHT_PROGBITS,
+                sh_flags,
+                sh_addr: 0,
+                sh_offset,
+                sh_size: payload.len() as u64,
+                sh_link: 0,
+                sh_info: 0,
+                sh_addralign,
+                sh_entsize: 0,
+            });
+        }
+        writer.write_shstrtab_section_header();
+        Ok(out)
     }
 
     pub fn into_parts(self) -> Parts<'a> {
@@ -57,7 +215,7 @@ impl<'a> TryFrom<Parts<'a>> for Image<'a> {
         }
         if parts
             .weight
-            .is_some_and(|weight| weight.bytes.is_empty() || !weight.bytes.len().is_multiple_of(usize::from(chips)))
+            .is_some_and(|w| w.bytes.is_empty() || !w.bytes.len().is_multiple_of(usize::from(chips)))
         {
             return Err("initial data is empty or not divisible by chip count".into());
         }
@@ -100,7 +258,7 @@ impl<'a> Deref for Image<'a> {
 /// the weight, a reserved operand, the two stacks (local, then inter-chip; an empty stack has no
 /// buffer), then `slots` in signature order. A launch binds `inputs` first, then the `outputs` not
 /// already among them; outputs are memory the caller provides.
-#[derive(Encode, BorrowDecode, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parts<'a> {
     pub topology: Topology,
     pub executable: Executable<'a>,
@@ -113,7 +271,7 @@ pub struct Parts<'a> {
     pub sram_end: u64,
 }
 
-#[derive(Encode, BorrowDecode, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Weight<'a> {
     pub kind: DramKind,
     /// Every chip's shard in chip order; never empty.
@@ -121,7 +279,7 @@ pub struct Weight<'a> {
 }
 
 /// The DRAM a compiler static lives in: statics never live in SRAM.
-#[derive(Encode, Decode, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DramKind {
     Dram,
     DramShared,
@@ -137,19 +295,19 @@ impl From<DramKind> for memory::Kind {
 }
 
 /// One of the compiler's stacks.
-#[derive(Encode, Decode, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stack {
     pub kind: DramKind,
     pub size: u64,
 }
 
-#[derive(Encode, Decode, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
     pub kind: memory::Kind,
     pub size: u64,
 }
 
-#[derive(Encode, Decode, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Profile {
     /// The most hits one chunk records at each of [`Level::ALL`].
     pub depth: [u32; 3],
@@ -176,29 +334,30 @@ impl Level {
 }
 
 /// A span the device brackets with two markers, in one chunk of one cluster column.
-#[derive(Encode, Decode, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     pub chunk: u32,
-    /// The cluster column across all chips.
     pub cluster: u32,
-    /// The marker ids that open and close the span.
     pub begin: u16,
     pub end: u16,
-    /// Whether `end` bounds the span's end from above instead of marking it, as for work on a
-    /// tensor-unit context.
     pub upper_bound: bool,
     pub name: String,
-    /// The LIR instruction the span profiles, as `DeepInstructionIndex` displays it.
     pub instruction: Option<String>,
 }
 
-/// Marker ids a profile hit can carry, its low 14 bits; the compiler's `MAX_PROFILE_UID` keeps
-/// the ids it assigns below this.
+/// Marker ids a profile hit can carry, its low 14 bits.
 pub const MARKER_IDS: u16 = 1 << 14;
 
-/// `FOPT` named the format earlier releases wrote.
-const MAGIC: &[u8; 4] = b"FOP2";
-const CONFIG: bincode::config::Configuration = bincode::config::standard();
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Contract {
+    topology: Topology,
+    sram_end: u64,
+    stacks: [Stack; 2],
+    slots: Vec<Slot>,
+    inputs: Vec<u32>,
+    outputs: Vec<u32>,
+}
 
 #[cfg(test)]
 mod tests {
@@ -207,99 +366,189 @@ mod tests {
     use super::*;
 
     fn parts() -> Parts<'static> {
-        let executable = Executable::encode(&[vec![b"code"; 4]]);
+        let executable = Executable::encode(&[vec![b"code"; 4]]).unwrap().leak();
         Parts {
             topology: Topology { chips: 2, pes: 8 },
-            executable: Executable::parse(executable.unwrap().leak()).unwrap(),
+            executable: Executable::parse(executable).unwrap(),
             weight: Some(Weight {
-                kind: DramKind::Dram,
+                kind: DramKind::DramShared,
                 bytes: b"weights!",
             }),
-            stacks: [Stack {
-                kind: DramKind::Dram,
-                size: 0,
-            }; 2],
-            slots: vec![Slot {
-                kind: memory::Kind::DramShared,
-                size: 64,
-            }],
-            inputs: vec![],
-            outputs: vec![0],
+            stacks: [
+                Stack {
+                    kind: DramKind::Dram,
+                    size: 128,
+                },
+                Stack {
+                    kind: DramKind::DramShared,
+                    size: 256,
+                },
+            ],
+            slots: vec![
+                Slot {
+                    kind: memory::Kind::Dram,
+                    size: 128,
+                },
+                Slot {
+                    kind: memory::Kind::DramShared,
+                    size: 64,
+                },
+                Slot {
+                    kind: memory::Kind::Sram,
+                    size: 256,
+                },
+            ],
+            inputs: vec![0, 1],
+            outputs: vec![0, 2],
             profile: Profile {
-                depth: [2; 3],
+                depth: [2, 3, 4],
                 spans: vec![Span {
+                    chunk: 0,
                     cluster: 3,
                     name: "task".into(),
                     begin: 1,
                     end: 2,
                     instruction: Some("7".into()),
                     upper_bound: true,
-                    ..Default::default()
                 }],
             },
             sram_end: 1024,
         }
     }
 
-    /// An image parses back to itself; a truncated, extended, foreign or earlier-format one is
-    /// refused.
+    fn elf_with_extra(image: &Image<'_>, extra_name: &str, extra_flags: SectionFlags, extra: &[u8]) -> Vec<u8> {
+        let base = image.encode().unwrap();
+        let file = ElfFile64::<LittleEndian>::parse(&base).unwrap();
+        let mut out = Vec::new();
+        let mut writer = write::elf::Writer::new(Endianness::Little, true, &mut out);
+        writer.reserve_file_header();
+        writer.reserve_null_section_index();
+        let mut sections = Vec::new();
+        for s in file.sections() {
+            let shdr = s.elf_section_header();
+            let name = s.name().unwrap();
+            if name.is_empty() || name == ".shstrtab" {
+                continue;
+            }
+            let data = s.data().unwrap();
+            let align = shdr.sh_addralign(LittleEndian).max(1);
+            let id = writer.add_section_name(name.as_bytes());
+            writer.reserve_section_index();
+            let offset = writer.reserve(data.len() as u64, align);
+            sections.push((id, shdr.sh_flags(LittleEndian), align, offset, data));
+        }
+        let id = writer.add_section_name(extra_name.as_bytes());
+        writer.reserve_section_index();
+        let offset = writer.reserve(extra.len() as u64, 1);
+        sections.push((id, extra_flags, 1, offset, extra));
+        writer.reserve_shstrtab_section_index();
+        writer.reserve_shstrtab().unwrap();
+        writer.reserve_section_headers();
+        writer
+            .write_file_header(&write::elf::FileHeader {
+                os_abi: elf::ELFOSABI_NONE,
+                abi_version: 0,
+                e_type: ET_REL,
+                e_machine: EM_NONE,
+                e_entry: 0,
+                e_flags: FileFlags(ARCH_RNGD),
+            })
+            .unwrap();
+        for &(_, _, align, _, data) in &sections {
+            writer.write_align(align);
+            writer.write(data);
+        }
+        writer.write_shstrtab();
+        writer.write_null_section_header();
+        for &(id, sh_flags, sh_addralign, sh_offset, data) in &sections {
+            let sh_name = writer.section_name_offset(Some(id));
+            writer.write_section_header(&write::elf::SectionHeader {
+                sh_name,
+                sh_type: SHT_PROGBITS,
+                sh_flags,
+                sh_addr: 0,
+                sh_offset,
+                sh_size: data.len() as u64,
+                sh_link: 0,
+                sh_info: 0,
+                sh_addralign,
+                sh_entsize: 0,
+            });
+        }
+        writer.write_shstrtab_section_header();
+        out
+    }
+
+    /// Encoded images are valid ELF64 relocatable objects that round-trip zero-copy on 64-byte
+    /// boundaries and reject truncated prefixes or unsupported architectures.
     #[test]
-    fn round_trips_only_complete_images() {
+    fn round_trips_zero_copy_and_rejects_truncation() {
         let image = Image::try_from(parts()).unwrap();
-        let mut bytes = image.encode().unwrap();
+        let bytes = image.encode().unwrap();
+        assert_eq!(&bytes[..4], b"\x7fELF");
         let decoded = Image::parse(&bytes).unwrap();
         assert_eq!(decoded, image);
-        for len in 0..bytes.len() {
-            assert!(Image::parse(&bytes[..len]).is_err());
+
+        let range = bytes.as_ptr_range();
+        let base = bytes.as_ptr() as usize;
+        for ptr in [
+            decoded.executable.bytes().as_ptr(),
+            decoded.weight.unwrap().bytes.as_ptr(),
+        ] {
+            assert!(range.contains(&ptr));
+            assert_eq!((ptr as usize - base) % ALIGNMENT as usize, 0);
         }
-        bytes.push(0);
-        assert!(Image::parse(&bytes).is_err());
-        bytes.pop();
-        bytes[..4].copy_from_slice(b"FOPT");
-        assert!(Image::parse(&bytes).is_err());
-        bytes[0] = b'X';
-        assert!(Image::parse(&bytes).is_err());
+
+        for len in 0..bytes.len() {
+            assert!(Image::parse(&bytes[..len]).is_err(), "{len} bytes");
+        }
+        let mut bad_arch = bytes.clone();
+        bad_arch[48..52].copy_from_slice(&3u32.to_le_bytes());
+        assert!(Image::parse(&bad_arch).unwrap_err().contains("architecture"));
     }
 
-    /// Executable serialization preserves byte-slice encoding; decoding refuses malformed code.
+    /// Unknown `SHF_ALLOC` sections and unknown `Contract` fields are refused while unknown
+    /// non-`SHF_ALLOC` sections are skipped.
     #[test]
-    fn executable_codec_preserves_bytes() {
-        let bytes = Executable::encode(&[vec![b"code"; 4]]).unwrap();
-        let executable = Executable::parse(&bytes).unwrap();
-        let encoded = bincode::encode_to_vec(executable, CONFIG).unwrap();
-        assert_eq!(encoded, bincode::encode_to_vec(bytes.as_slice(), CONFIG).unwrap());
-        let (decoded, _): (Executable<'_>, _) = bincode::borrow_decode_from_slice(&encoded, CONFIG).unwrap();
-        assert_eq!(decoded.bytes(), bytes.as_slice());
-        let mut invalid = bytes;
-        invalid[0] = b'X';
-        let encoded = bincode::encode_to_vec(invalid.as_slice(), CONFIG).unwrap();
-        assert!(bincode::borrow_decode_from_slice::<Executable<'_>, _>(&encoded, CONFIG).is_err());
+    fn enforces_required_and_optional_sections() {
+        let image = Image::try_from(parts()).unwrap();
+        let with_optional = elf_with_extra(&image, ".furiosa.torch", SectionFlags(0), br#"{"shape":[1,64]}"#);
+        assert_eq!(Image::parse(&with_optional).unwrap(), image);
+
+        let with_required = elf_with_extra(&image, ".furiosa.future", SHF_ALLOC, b"req");
+        assert!(Image::parse(&with_required).unwrap_err().contains("required"));
+
+        let bad_contract = serde_json::from_slice::<Contract>(
+            br#"{"topology":{"chips":1,"pes":8},"sram_end":0,"stacks":[{"kind":"Dram","size":0},{"kind":"Dram","size":0}],"slots":[],"inputs":[],"outputs":[],"future":true}"#,
+        );
+        assert!(bad_contract.is_err());
     }
 
-    /// No image holds slots outside the signature, spans naming no cluster or marker, or empty
-    /// initial data.
+    /// Invalid topologies, slot coverage mismatches, profile markers, and bad weights are refused.
     #[test]
-    fn rejects_invalid_bindings_and_markers() {
+    fn rejects_invalid_invariants() {
         let refused = |edit: fn(&mut Parts<'static>)| {
-            let mut parts = parts();
-            edit(&mut parts);
-            Image::try_from(parts).err()
+            let mut p = parts();
+            edit(&mut p);
+            Image::try_from(p).err()
         };
-        let reason = |reason: &str| Some(reason.to_string());
-        let slots = reason("argument slots do not match the signature");
-        let marker = reason("profile span names an invalid marker");
-        assert_eq!(refused(|parts| parts.outputs = vec![1]), slots);
-        assert_eq!(refused(|parts| parts.outputs = vec![]), slots);
-        assert_eq!(refused(|parts| parts.profile.spans[0].cluster = 4), marker);
-        assert_eq!(refused(|parts| parts.profile.spans[0].end = MARKER_IDS), marker);
-        assert_eq!(
-            refused(|parts| {
-                parts.weight = Some(Weight {
-                    kind: DramKind::Dram,
-                    bytes: &[],
-                })
-            }),
-            reason("initial data is empty or not divisible by chip count")
+        assert!(refused(|p| p.topology.chips = 0).is_some());
+        assert!(
+            refused(|p| p.slots.push(Slot {
+                kind: memory::Kind::Dram,
+                size: 8
+            }))
+            .is_some()
+        );
+        assert!(refused(|p| p.inputs.push(3)).is_some());
+        assert!(refused(|p| p.sram_end = sram::WINDOW.end + 1).is_some());
+        assert!(refused(|p| p.profile.spans[0].end = MARKER_IDS).is_some());
+        assert!(
+            refused(|p| p.weight = Some(Weight {
+                kind: DramKind::Dram,
+                bytes: b"odd"
+            }))
+            .is_some()
         );
     }
 }

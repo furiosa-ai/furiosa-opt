@@ -9,7 +9,7 @@ type Cluster = m![1 # 2];
 pub(crate) fn proj_q(
     device: &mut Device,
     input: DmTensorView<'_, bf16, Chip, Cluster, SliceP4, m![H]>,
-    weight: &HbmTensor<bf16, Chip, m![Q, H]>,
+    weight: &DramTensor<bf16, Chip, m![Q, H]>,
 ) -> DmTensor<bf16, Chip, Cluster, SliceN32, m![G, D]> {
     type SliceQ = m![Q / 32, 1 # 4];
 
@@ -32,7 +32,9 @@ pub(crate) fn proj_q(
         .contract_packet::<m![1]>()
         .contract_time::<m![Q % 4]>()
         .contract_lane::<m![Q % 4], m![Q / 4 % 8]>(LaneMode::Interleaved)
-        .cast::<bf16, m![Q / 4 % 8 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![Q / 4 % 8 # 16]>()
+        .vector_final()
         .transpose::<m![Q / 4 % 8], m![Q % 4 # 16]>()
         .commit_trim::<m![Q % 4]>()
         .commit();
@@ -53,7 +55,7 @@ pub(crate) fn proj_q(
 fn proj_p(
     device: &mut Device,
     input: DmTensorView<'_, bf16, Chip, Cluster, SliceP4, m![H]>,
-    weight: &HbmTensor<bf16, Chip, m![P, H]>,
+    weight: &DramTensor<bf16, Chip, m![P, H]>,
 ) -> DmTensor<bf16, Chip, Cluster, SliceN32, m![D]> {
     type SliceP = m![P / 32, 1 # 8];
 
@@ -76,7 +78,9 @@ fn proj_p(
         .contract_packet::<m![1]>()
         .contract_time::<m![P / 8 % 4]>()
         .contract_lane::<m![P / 8 % 4], m![P % 8]>(LaneMode::Interleaved)
-        .cast::<bf16, m![P % 8 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![P % 8 # 16]>()
+        .vector_final()
         .commit_trim::<m![P % 8]>()
         .commit();
 
@@ -95,7 +99,7 @@ fn proj_p(
 pub(crate) fn proj_k(
     device: &mut Device,
     input: DmTensorView<'_, bf16, Chip, Cluster, SliceP4, m![H]>,
-    weight: &HbmTensor<bf16, Chip, m![P, H]>,
+    weight: &DramTensor<bf16, Chip, m![P, H]>,
 ) -> DmTensor<bf16, Chip, Cluster, SliceN32, m![D]> {
     proj_p(device, input, weight)
 }
@@ -103,22 +107,21 @@ pub(crate) fn proj_k(
 pub(crate) fn proj_v(
     device: &mut Device,
     input: DmTensorView<'_, bf16, Chip, Cluster, SliceP4, m![H]>,
-    kv_offset: &HbmTensor<i32, Chip, m![1]>,
-    weight: &HbmTensor<bf16, Chip, m![P, H]>,
-    v_cache: &mut HbmTensor<bf16, Chip, m![T, N, D]>,
+    kv_offset: &DramTensor<i32, Chip, m![1]>,
+    weight: &DramTensor<bf16, Chip, m![P, H]>,
+    v_cache: &mut DramTensor<bf16, Chip, m![T, N, D]>,
 ) {
     let result = proj_p(device, input, weight);
     v_cache
-        .view_mut()
         .scatter::<m![T], m![N, 1 # 32, D]>()
-        .by_byte_offsets::<m![1]>(kv_offset.view())
+        .by_dram_byte_offsets::<m![1]>(kv_offset.view())
         .from_dm(&mut device.tdma, result);
 }
 
 pub(crate) fn proj_o(
     device: &mut Device,
     input: DmTensor<bf16, Chip, Cluster, SliceP4, m![Q]>,
-    weight: &HbmTensor<bf16, Chip, m![H, Q]>,
+    weight: &DramTensor<bf16, Chip, m![H, Q]>,
 ) -> DmTensor<bf16, Chip, Cluster, SliceP4, m![H]> {
     type SliceO = m![H / 16, 1 # 4];
 
@@ -141,7 +144,9 @@ pub(crate) fn proj_o(
         .contract_packet::<m![1]>()
         .contract_time::<m![H % 4]>()
         .contract_lane::<m![H % 4], m![H / 4 % 4 # 8]>(LaneMode::Interleaved)
-        .cast::<bf16, m![H / 4 % 4 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![H / 4 % 4 # 16]>()
+        .vector_final()
         .transpose::<m![H / 4 % 4], m![H % 4 # 16]>()
         .commit_trim::<m![H % 4]>()
         .commit();

@@ -58,7 +58,7 @@ The chain starts (as shown above) with `vector_intra_slice_tag()` (right after [
 {{#include ../../../../furiosa-opt-std/src/engine/vector/tensor/vector_tensor.rs:vector_intra_slice_unzip}}
 ```
 
-After entry, the chain steps through the pipeline stages below in a fixed order; software chains the relevant ones and skips the rest, as the example skips `Logic`, `FpDiv`, and `Filter`.
+After entry, the chain steps through the pipeline stages below in a fixed order; software chains the relevant ones and skips the rest, as the example skips `Logic` and `FpDiv`.
 Each row lists the stage's position in the chain (`#`), its name (`Stage`), the API method that triggers it (`Method`), the way it runs in (`Way`, either 8 or 4 elements per cycle), and whether it accepts an operand (`Operand`).
 The type system enforces every stage transition at compile time, so methods become callable only after the preceding chain reaches a compatible state.
 Per-stage detail is in [Stages](#stages) below.
@@ -76,9 +76,10 @@ Per-stage detail is in [Stages](#stages) below.
 | 9 | Widen | `vector_widen_concat()` / `vector_widen_pad()` | Way4 → Way8 | – | yes |
 | 10 | FpToFxp | `vector_fp_to_fxp()` | Way8 | – | yes |
 | 11 | Clip | `vector_clip()` | Way8 | yes | yes |
-| 12 | Filter | `vector_filter()` | Way8 | – | – |
+| 12 | TagWrite | `vector_write_tag_to()` | Way8 | – | yes |
 
 `vector_reinterpret()` is deliberately absent from the table: it occupies no stage and can sit between any two of them (see [Reinterpret](#reinterpret)).
+`TagWrite` is the last intra-slice stage: it follows any stage whose output is 8-way, from `Tag` through `Clip`, and the stream leaves it as it leaves `Clip` (see [TagWrite](#tagwrite)).
 
 Stages run either 8-way (8 elements per cycle) or 4-way (4 elements per cycle).
 The floating-point cluster runs 4-way to amortize its half-throughput ALUs against the rest of the chain.
@@ -87,8 +88,9 @@ The example does exactly this: `vector_narrow_trim` then `vector_fp_unary(Sigmoi
 
 <a id="transitioning-to-the-inter-slice-reducer"></a>
 
-The chain exits via `vector_final()` (as in the example) or `vector_inter_slice_reduce()` (handing off to the [Inter-Slice Reducer](./inter-slice-reducer.md)).
-Both exits require 8-way, so any active 4-way stage must pass through `Widen` first.
+The chain can transition to the [Inter-Slice Reducer](./inter-slice-reducer.md) via `vector_inter_slice_reduce()`.
+It can also leave the computation blocks for [Filter](./filter.md), [Cast](./cast.md), or `vector_final()` at a compatible 8-way stage, without executing the remaining intra-slice stages.
+These transitions require 8-way, so any active 4-way stage must pass through `Widen` first.
 
 ### Operands
 
@@ -98,10 +100,12 @@ Each operand comes from one of three sources.
 | Source | Example | Description |
 |--------|---------|-------------|
 | Constant | `100`, `2.5f32` | Scalar broadcast to all elements |
-| VRF tensor | `&vrf_tensor` | Pre-loaded via `.to_vrf()` before entering the Vector Engine |
+| VRF view | `vrf_tensor.view()` | Values stored by `.to_vrf()` or `.to_vrf_view()` |
 | Stash | `Stash` | Snapshot of an earlier chain step, described below |
 
 Ternary ops (`FmaF`) take a pair `(operand0, operand1)`.
+
+VRF operands borrow their source tensor for the lifetime of the consuming pipeline.
 
 A VRF operand is read per slice by an indexer, which puts three rules on it.
 
@@ -120,7 +124,7 @@ The same op method picks up different sources by the argument type:
 
 ```rust,ignore
 .vector_fxp(FxpBinaryOp::AddFxp, 100)         // operand from constant
-.vector_fxp(FxpBinaryOp::MulInt, &vrf)        // operand from VRF tensor
+.vector_fxp(FxpBinaryOp::MulInt, vrf.view())  // operand from VRF view
 .vector_clip(ClipBinaryOpI32::Max, Stash)     // operand from stash (set earlier)
 ```
 
@@ -129,14 +133,15 @@ The typical use is a residual or skip-connection like `max(f(x), x)`, where the 
 Although stash is presented as a separate operand source, it is backed by the VRF: part of the current running tensor is stored in the VRF and read back from there.
 Whenever a Tensor Unit invocation uses stash, the compiler conservatively reserves 1,024 B of VRF capacity per slice for it, regardless of the actual amount of data stashed.
 If that invocation also reads a pre-loaded VRF tensor as an RHS operand, size the operand with this reservation in mind: stash and the RHS share the 8 KiB VRF, so at most 7 KiB per slice remains for the RHS.
-Call `vector_stash()` at any `Stashable` stage (`Branch`, `Logic`, `Fxp`, `Narrow`, `Fp`, `FpDiv`, `Clip`); the snapshot stays live until the Tensor Unit invocation ends and feeds any later binary or ternary call that takes `Stash`.
+Call `vector_stash()` at any `Stashable` stage (`Tag`, `Logic`, `Fxp`, `Narrow`, `Fp`, `FpDiv`, `Clip`); the snapshot stays live until the Tensor Unit invocation ends and feeds any later binary or ternary call that takes `Stash`.
 The slot is single-use (a second `vector_stash()` is a compile-time error) and typed, so an `f32` stash only feeds `f32` ops: a conversion or reinterpret between the write and the read has to be undone first.
 The stash is also read-once: it feeds exactly one later op (reading it moves the slot past `Occupied`, so a second `Stash` read is a compile-time error).
-A value that must be read more than once is not a stash: put it in a read-many VRF, passed as `&vrf`.
+A value that must be read more than once is not a stash: put it in a read-many VRF, passed as `vrf.view()`.
 The mapping follows the running tensor, so a stash taken before `Narrow` is still usable after `Widen`.
 Those seven stages are the seven chain steps that own a VRF write port, which is why `Widen` is not one of them: the operand register cannot be written from the widen's output at all.
 A value computed in the 4-way region therefore reaches the stash by widening first and stashing at a `Clip` op, which puts both the write and the read on the 8-way side.
 Stash is unavailable in [Pair Mode](#pair-mode), and the `IntraFirst` transition to the [inter-slice reducer](./inter-slice-reducer.md) drops it, so anything stashed before `vector_inter_slice_reduce()` is gone afterward.
+A pipeline that writes its tags cannot stash at all (see [TagWrite](#tagwrite)).
 
 
 An **argument mode** then picks which slots hold the stream versus the operands so the same op can compute, e.g., `stream + operand` or `operand - stream`.
@@ -173,14 +178,16 @@ For example, `BinaryArgMode::Mode10` swaps the slots so `SubFxp` computes `opera
 
 Pair mode runs the chain on a tensor whose elements split into two interleaved groups, so an op can relate the two groups (e.g., pair-wise add, asymmetric scale).
 Entry is `vector_intra_slice_unzip()` directly after `vector_init()`, applied to a collected tensor that carries a 2-way grouping axis.
-Starting the chain with `vector_intra_slice_unzip()` precludes the [Filter](#filter) stage downstream.
-Under the hood, `vector_intra_slice_unzip()` derives each element's `GroupId` from its position along the 2-way grouping axis, driving the branch unit's count augmenter rather than any `TagMode`.
+Starting the chain with `vector_intra_slice_unzip()` precludes the [Filter](./filter.md) stage downstream.
+Under the hood, `vector_intra_slice_unzip()` derives each element's `GroupId` from its position along the 2-way grouping axis, driving the branch unit's count mode rather than any `TagMode`.
 The tag the chain was started with is untouched, which is why this is the supported route to a group split and `TagMode::AxisToggle` is not.
 
 The flow has four steps:
 1. `vector_intra_slice_unzip()` splits the input into two parallel streams (group 0 and group 1).
 2. The chain runs through stages with both groups in lock-step (the **paired** phase).
-3. A `_zip` op fuses the two streams back into one (the **merged** phase).
+3. A `_zip` op fuses the two streams back into one (the **merged** phase): `vector_logic_zip`,
+   `vector_fxp_zip` and `vector_clip_zip` in `Way8`, `vector_fp_zip` and `vector_fp_div_zip` in
+   `Way4`.
 4. The merged stream continues to `vector_final()` like a normal chain.
 
 Stages during the paired phase fall into two flavors:
@@ -200,7 +207,7 @@ Pair mode reinterprets [`BinaryArgMode`](#argument-modes) depending on the op: p
 | `Mode11` | group1 / group1 | `op(group1, group1)` |
 
 Pair-mode constraints:
-- `stash()` and `filter()` are unavailable throughout pair mode (both paired and merged phases).
+- `vector_stash()`, `vector_write_tag_to()`, and the filters are unavailable throughout pair mode (both paired and merged phases).
 - [`vector_intra_slice_reduce()`](./intra-slice-reduce.md) is unavailable throughout pair mode as well, before and after the `_zip`: the reducer takes no group condition.
 - Before `_zip` (the paired phase), the chain cannot transition to the [inter-slice reducer](./inter-slice-reducer.md), since `vector_inter_slice_reduce()` is not available on per-group tensors.
   After `_zip` (the merged phase), the result is `Commitable` again and can call `vector_inter_slice_reduce()` if the current stage supports the transition.
@@ -218,32 +225,41 @@ The Tag stage is the chain's entry point and assigns each 32-bit element in a fl
 Bit 3 (the MSB) is `GroupId`, used by Filter and pair mode to split elements into Group 0 / Group 1.
 Bits 0..2 are general-purpose flag bits filled by comparison results.
 
-The `TagMode` selects how the 4 bits are computed for each element.
-Only `Zero` and `Comparison` are available today. `AxisToggle` is declared but not compilable, as
-the last column records; `ValidCount` and `Vrf` are withheld from the enum entirely until they run on
-both paths.
+`vector_intra_slice_tag()` takes a `TagSource`: a `TagMode<D>`, which computes the 4 bits for each
+element, or a stored tag read through `&VrfTensor<i4, ...>`.
+Of the `TagMode`s, only `Zero` and `Comparison` are available today. `AxisToggle` is declared but
+not compilable, as the last column records; `ValidCount` is withheld from the enum entirely until it
+runs on both paths.
 
 | `TagMode` | How each tag bit is filled | Status |
 |-----------|----------------------------|--------|
 | `Zero` | All four bits are 0. Every element has tag = 0. | Works |
-| `Comparison([cmp0, cmp1, cmp2, cmp3])` | For each element `x`, bit `i` = `1` iff `cmp_i(x)` holds. Each `cmp_i` is a `Cmp<D>` carrying the boundary it compares against, typed by the stream's scalar so the boundary is checked against it: `Equal`, `Less`, `Greater`, `LessUnsigned`, `GreaterUnsigned`, `True`, `False`. The `*Unsigned` pair compares raw bit patterns. | Works |
+| `Comparison([cmp0, cmp1, cmp2, cmp3])` | For each element `x`, bit `i` = `1` iff `cmp_i(x)` holds. Each `cmp_i` is a `Cmp<D>` carrying the boundary it compares against, typed by the stream's scalar so the boundary is checked against it: `Equal`, `Less`, `Greater`, `LessAbs`, `GreaterAbs`, `True`, `False`. The `*Abs` pair compares absolute values. | Works |
 | `AxisToggle { axis }` | Bit 3 (`GroupId`) = `axis_index % 2` along `axis`. Bits 0..2 stay 0. | **Not compilable.** Runs on the host, but rejected with a kernel compile error when lowered. `vector_intra_slice_unzip()` is the supported way to get this grouping. |
 
 For example, with `i32` data and `Comparison([Cmp::Less(0), Cmp::Equal(5), Cmp::Greater(100), Cmp::True])`, an element `x = 7` yields bits `0/0/0/1` (LSB first), so its tag is `0b1000 = 8`.
 
+A stored tag is an `i4` tensor in the VRF, for example `i4` data that a `to_vrf` straight after `collect` stores from Data Memory, or the tags another pipeline writes (see [TagWrite](#tagwrite)).
+Each `i4` supplies all four tag bits, `GroupId` included, as its raw bits.
+`i4::from_i32(t)` for `t` in `0..=15` gives tag `t`, so tags 8 to 15 read back as negative `i4` values.
+The tag shares the `Chip`, `Cluster`, and `Slice` mapping types of the stream the tag stage reads, which is the reduced stream after `vector_inter_slice_reduce()`.
+Its `Element` mapping must equal that stream's `Time` x `Packet` after normalization, including element order.
+Unlike a VRF operand, a stored tag does not broadcast.
+A mismatched `Element` is a kernel compile error (a panic on the host).
+Like a VRF operand, the tag is borrowed for the lifetime of the consuming pipeline.
 
 Once tags are assigned, later binary and ternary ops can condition an operand on the tag, so
 different elements see different values.
 The rule is one sentence: with no condition write the operand bare, and with a condition name the
 hardware slot it drives, through `Branched`. `ve_elementwise_branched` in `furiosa-opt-examples` is a
 compiled kernel doing exactly that -- a guarded immediate with a trailing unconditional rf read -- and
-`ve_branch_bit_order` adds three immediates and a guarded stash read. Both are read here rather than
+`ve_tag_bit_order` adds three immediates and a guarded stash read. Both are read here rather than
 restated, so an API change breaks them instead of leaving prose behind.
 
 A `TagGuard` is `TagGuard::all()`, `TagGuard::group(id)` for one group, or `matches`/`not_matches` of a
 `[BitReq; 4]` pattern written LSB first, one `BitReq` per tag bit: `One` where the bit must be 1,
 `Zero` where it must be 0, `Ignore` where it does not matter. The requirement is on the bit's value,
-whatever the tag mode filled it from.
+whatever source supplied it.
 
 A pass has four operand slots: three immediate registers and the register-file port, which reads either
 a VRF register or the stash.
@@ -259,7 +275,7 @@ that order is match priority, so an element takes the first slot whose guard it 
 unconditional slot is the pass's `else` with nothing after it.
 
 Two guards are rejected outright, because a slot carrying one is filled and inert while a pass has only
-four: `TagGuard::not_matches([Ignore, Ignore, Ignore, Ignore])`, which no execution id satisfies, and any slot placed
+four: `TagGuard::not_matches([Ignore, Ignore, Ignore, Ignore])`, which no tag satisfies, and any slot placed
 after an unconditional one. `TagGuard::matches([Ignore, Ignore, Ignore, Ignore])` is accepted and stored as
 `TagGuard::all()`, the same predicate spelled shorter.
 
@@ -362,7 +378,7 @@ Shape semantics:
 axes![A = 512, B = 2, S = 64];
 
 fn vector_narrow_split_semantics<'l, const T: Tu>(
-    input: VectorBranchTensor<'l, T, i32, m![1], m![B], m![S / 4 # 256], m![S % 4], m![A % 8], Fresh, { stage::VeOrder::IntraFirst }>,
+    input: VectorTagTensor<'l, T, i32, m![1], m![B], m![S / 4 # 256], m![S % 4], m![A % 8], Fresh, { stage::VeOrder::IntraFirst }>,
 ) -> VectorNarrowTensor<'l, T, i32, m![1], m![B], m![S / 4 # 256], m![S % 4, A / 4 % 2], m![A % 4], Fresh, { stage::VeOrder::IntraFirst }>
 {
     input.vector_narrow_split::<m![S % 4, A / 4 % 2], m![A % 4]>()
@@ -370,7 +386,7 @@ fn vector_narrow_split_semantics<'l, const T: Tu>(
 }
 
 fn vector_narrow_trim_semantics<'l, const T: Tu>(
-    input: VectorBranchTensor<'l, T, f32, m![1], m![B], m![A / 2], m![1], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
+    input: VectorTagTensor<'l, T, f32, m![1], m![B], m![A / 2], m![1], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
 ) -> VectorNarrowTensor<'l, T, f32, m![1], m![B], m![A / 2], m![1], m![A % 2 # 4], Fresh, { stage::VeOrder::IntraFirst }>
 {
     input.vector_narrow_trim::<m![A % 2 # 4]>()
@@ -380,10 +396,10 @@ fn vector_narrow_trim_semantics<'l, const T: Tu>(
 # fn main() -> Result<(), Error> {
 # let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
 # 
-# let i: VectorBranchTensor<'_, _, i32, m![1], m![B], m![S / 4 # 256], m![S % 4], m![A % 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, i32, m![1], m![B], m![S / 4 # 256], m![S % 4], m![A % 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let _o = vector_narrow_split_semantics(i);
 # 
-# let i: VectorBranchTensor<'_, _, f32, m![1], m![B], m![A / 2], m![1], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, f32, m![1], m![B], m![A / 2], m![1], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let _o = vector_narrow_trim_semantics(i);
 #
 # Ok(())
@@ -496,14 +512,14 @@ fn vector_widen_pad_semantics<'l, const T: Tu>(
 # fn main() -> Result<(), Error> {
 # let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
 # 
-# let i: VectorBranchTensor<'_, _, i32, m![1], m![B], m![S / 4 # 256], m![R, A / 4 % 2], m![A % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, i32, m![1], m![B], m![S / 4 # 256], m![R, A / 4 % 2], m![A % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let i = i
 #     .vector_narrow_trim::<m![A % 4]>()
 #     .vector_intra_slice_reduce::<R, m![A / 4 % 2], m![A % 4]>(IntraSliceReduceOpI32::AddSat);
 # 
 # let _o = vector_widen_concat_semantics(i);
 # 
-# let i: VectorBranchTensor<'_, _, f32, m![1], m![B], m![A / 2], m![1], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, f32, m![1], m![B], m![A / 2], m![1], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let i = i.vector_narrow_trim::<m![A % 2 # 4]>().vector_fp_unary(FpUnaryOp::Exp);
 # let _o = vector_widen_pad_semantics(i);
 #
@@ -548,17 +564,21 @@ The stage exposes three ALU classes (`ClipAdd`, `ClipMax`, `ClipMin`), each runn
 | `AbsMax` | `ClipMax` | absolute maximum |
 | `Add` | `ClipAdd` | floating-point add |
 
-### Filter
+### TagWrite
 
-The Filter stage applies an execution mask derived from a `TagGuard` (typically matching on the `GroupId` MSB of each element's `Tag`) to filter output flits.
-Available 8-way and `Standalone` context only.
-The source `impl` lives on `VectorTensor` for any stage with `CanTransitionTo<Filter>`, which covers every intra-slice stage and `InterSliceReduce`.
+`vector_write_tag_to(&mut tag)` writes each element's tag to an `i4` VRF tensor that a later pipeline reads with `vector_intra_slice_tag(&tag)` (see [Tag](#tag)).
+The tag tensor takes the `Chip`, `Cluster`, and `Slice` of the stream at the write, and its `Element` must equal that stream's `Time` x `Packet`, as for a stored tag.
+The stream passes through unchanged; a filter that follows drops elements from the output but not from the tag tensor.
+Like a VRF operand, the tag tensor is borrowed for the lifetime of the pipeline, so the same pipeline cannot also read it as a tag.
+The tags are written when the pipeline stores its output (`commit*`, `to_vrf*`), so a pipeline dropped before that writes nothing.
+A pipeline cannot both stash and write tags: `vector_write_tag_to` takes only a stream that has not stashed, so a stash before the write does not compile.
 
 
 ### Output
 
-The Output stage exits the Vector Engine pipeline.
-The result can continue to the [Cast Engine](../cast-engine.md), [Transpose Engine](../transpose-engine.md), or [Commit Engine](../../moving-tensors/commit-engine.md).
+`vector_final()` closes the Vector Engine pipeline.
+An ordinary stream can be stored in VRF or continue to the [Transpose Engine](../transpose-engine.md) or [Commit Engine](../../moving-tensors/commit-engine.md).
+A tag-filtered stream takes only the [output paths that keep its runtime packet count](./filter.md#supported-output-paths).
 
 ## Reinterpret
 
@@ -581,7 +601,7 @@ So a value reaches a reader of the other scalar by reinterpreting first and stas
 
 ### `i32` Pipeline
 
-A minimal `i32` chain that adds a constant after branching.
+A minimal `i32` chain that adds a constant after the tag stage.
 The Fxp stage runs 8-way, so no narrow or widen is needed.
 
 ```rust
@@ -718,7 +738,7 @@ axes![A = 2048, B = 2, N = 256];
 
 fn vrf_add<'l, const T: Tu>(
     input: CollectTensor<'l, T, i32, m![1], m![B], m![A / 8], m![N], m![A % 8]>,
-    vrf: &VrfTensor<i32, m![1], m![B], m![A / 8], m![A % 8]>,
+    vrf: VrfTensorView<'l, i32, m![1], m![B], m![A / 8], m![A % 8]>,
 ) -> VectorFinalTensor<'l, T, i32, m![1], m![B], m![A / 8], m![N], m![A % 8]> {
     input
         .vector_init()
@@ -732,7 +752,7 @@ fn vrf_add<'l, const T: Tu>(
 #
 # let i: CollectTensor<'_, _, i32, m![1], m![B], m![A / 8], m![N], m![A % 8]> = CollectTensor::new(&mut device.main, Tensor::zero());
 # let v: VrfTensor<i32, m![1], m![B], m![A / 8], m![A % 8]> = VrfTensor::zero();
-# let _o = vrf_add(i, &v);
+# let _o = vrf_add(i, v.view());
 #
 # Ok(())
 # }

@@ -1,23 +1,32 @@
 [package]
 name = "furiosa-opt-rt"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Host runtime for executing Furiosa Opt device functions on Furiosa NPUs."
 include = ["Cargo.toml", "README.md", "build.rs", "src/", "prebuilt/"]
 
+[[bin]]
+name = "furiosa-opt-rt"
+required-features = ["cli"]
+
+[features]
+cli = ["dep:clap", "dep:env_logger", "dep:tokio"]
+
 [dependencies]
 arrayvec = { workspace = true }
 bytemuck = { workspace = true }
-dma-heap = "0.4"
-furiosa-opt-abi = { path = "../furiosa-opt-abi", version = "0.10.0", features = ["bincode"] }
-furiosa-opt-ipc = { path = "ipc", version = "0.10.0" }
+clap = { workspace = true, optional = true }
+env_logger = { workspace = true, optional = true }
+furiosa-opt-abi = { path = "../furiosa-opt-abi", version = "0.11.0", features = ["bincode"] }
+furiosa-opt-ipc = { path = "ipc", version = "0.11.0" }
 io-uring = { workspace = true }
 log = { workspace = true }
 memmap2 = "0.9"
-nix = { workspace = true, features = ["fs", "ioctl", "mman"] }
+nix = { workspace = true, features = ["feature", "fs", "ioctl", "mman"] }
 smallvec = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, optional = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

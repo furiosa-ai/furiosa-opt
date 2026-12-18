@@ -15,8 +15,8 @@ async fn each_acquisition_takes_its_own_pes() -> eyre::Result<()> {
 
     let mut outputs = Vec::new();
     for (offset, device) in contexts.iter_mut().enumerate() {
-        let input_hbm = input(offset as i32).to_hbm(&mut device.pdma).await?;
-        outputs.push(launch(one_pe_add, (&mut *device, &input_hbm)).await?);
+        let input_dram = input(offset as i32).to_dram(&mut device.pdma).await?;
+        outputs.push(launch(one_pe_add, (&mut *device, &input_dram)).await?);
     }
 
     for (offset, (device, out)) in contexts.iter_mut().zip(outputs).enumerate() {

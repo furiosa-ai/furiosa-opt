@@ -27,7 +27,7 @@ use crate::engine::{CanApplyCommitCast, CanApplyCommitTrim, CanApplyCommitValidC
 use crate::runtime::CurrentBackend;
 use crate::scalar::*;
 use crate::tensor::Tensor;
-use crate::tensor::tu::{Position, TuTensor};
+use crate::tensor::tu::{FixedPackets, PendingTagWrite, Position, TimeExtent, TuTensor};
 
 /// After the Commit Adapter's trimming stage.
 #[derive(Debug)]
@@ -36,11 +36,21 @@ pub struct PositionCommitTrim;
 impl Position for PositionCommitTrim {}
 
 /// Tensor streamed after `commit_trim`.
-pub type CommitTrimTensor<'l, const T: Tu, D, Chip, Cluster, Slice, Time, Packet, B = CurrentBackend> =
-    TuTensor<'l, { T }, PositionCommitTrim, D, Chip, Cluster, Slice, Time, Packet, B>;
+pub type CommitTrimTensor<
+    'l,
+    const T: Tu,
+    D,
+    Chip,
+    Cluster,
+    Slice,
+    Time,
+    Packet,
+    B = CurrentBackend,
+    E = FixedPackets,
+> = TuTensor<'l, { T }, PositionCommitTrim, D, Chip, Cluster, Slice, Time, Packet, B, E>;
 
-impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend>
-    CommitTrimTensor<'l, T, D, Chip, Cluster, Slice, Time, Packet, B>
+impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend, E: TimeExtent>
+    CommitTrimTensor<'l, T, D, Chip, Cluster, Slice, Time, Packet, B, E>
 {
     fn check_constraints() {
         constraints::assert_cluster_size::<Cluster>();
@@ -49,13 +59,20 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
     }
 
     #[doc(hidden)]
-    pub(crate) fn new(device: &'l mut TuContext<{ T }>, inner: Tensor<D, Self::Mapping, B>) -> Self {
+    pub(crate) fn new(
+        device: &'l mut TuContext<{ T }>,
+        inner: Tensor<D, Self::Mapping, B>,
+        time_extent: E,
+        tag_write: PendingTagWrite<'l>,
+    ) -> Self {
         Self::check_constraints();
 
         Self {
             device,
             inner,
+            time_extent,
             _position: PhantomData,
+            tag_write,
         }
     }
 }
@@ -67,11 +84,21 @@ pub struct PositionCommitCast;
 impl Position for PositionCommitCast {}
 
 /// Tensor streamed after `commit_cast` or `commit_cast_relu`.
-pub type CommitCastTensor<'l, const T: Tu, D, Chip, Cluster, Slice, Time, Packet, B = CurrentBackend> =
-    TuTensor<'l, { T }, PositionCommitCast, D, Chip, Cluster, Slice, Time, Packet, B>;
+pub type CommitCastTensor<
+    'l,
+    const T: Tu,
+    D,
+    Chip,
+    Cluster,
+    Slice,
+    Time,
+    Packet,
+    B = CurrentBackend,
+    E = FixedPackets,
+> = TuTensor<'l, { T }, PositionCommitCast, D, Chip, Cluster, Slice, Time, Packet, B, E>;
 
-impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend>
-    CommitCastTensor<'l, T, D, Chip, Cluster, Slice, Time, Packet, B>
+impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend, E: TimeExtent>
+    CommitCastTensor<'l, T, D, Chip, Cluster, Slice, Time, Packet, B, E>
 {
     fn check_constraints() {
         constraints::assert_cluster_size::<Cluster>();
@@ -79,13 +106,20 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
     }
 
     #[doc(hidden)]
-    pub(crate) fn new(device: &'l mut TuContext<{ T }>, inner: Tensor<D, Self::Mapping, B>) -> Self {
+    pub(crate) fn new(
+        device: &'l mut TuContext<{ T }>,
+        inner: Tensor<D, Self::Mapping, B>,
+        time_extent: E,
+        tag_write: PendingTagWrite<'l>,
+    ) -> Self {
         Self::check_constraints();
 
         Self {
             device,
             inner,
+            time_extent,
             _position: PhantomData,
+            tag_write,
         }
     }
 }
@@ -109,13 +143,19 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
     }
 
     #[doc(hidden)]
-    pub(crate) fn new(device: &'l mut TuContext<{ T }>, inner: Tensor<D, Self::Mapping, B>) -> Self {
+    pub(crate) fn new(
+        device: &'l mut TuContext<{ T }>,
+        inner: Tensor<D, Self::Mapping, B>,
+        tag_write: PendingTagWrite<'l>,
+    ) -> Self {
         Self::check_constraints();
 
         Self {
             device,
             inner,
+            time_extent: FixedPackets,
             _position: PhantomData,
+            tag_write,
         }
     }
 }
@@ -133,7 +173,8 @@ impl<
     Time: M,
     Packet: M,
     B: Backend,
-> TuTensor<'l, T, P, D, Chip, Cluster, Slice, Time, Packet, B>
+    E: TimeExtent,
+> TuTensor<'l, T, P, D, Chip, Cluster, Slice, Time, Packet, B, E>
 {
     /// Runs the Commit Adapter's trimming stage.
     ///
@@ -142,36 +183,47 @@ impl<
     /// promises; the compiler derives the trim count from the input and
     /// output mappings.
     #[primitive(TuTensor::commit_trim)]
-    pub fn commit_trim<OutPacket: M>(self) -> CommitTrimTensor<'l, T, D, Chip, Cluster, Slice, Time, OutPacket, B> {
-        verify_commit_trim::<D, Packet, OutPacket>();
+    pub fn commit_trim<OutPacket: M>(self) -> CommitTrimTensor<'l, T, D, Chip, Cluster, Slice, Time, OutPacket, B, E> {
+        verify_commit_trim(CommitTrimInput {
+            in_packet: Packet::to_value(),
+            out_packet: OutPacket::to_value(),
+            element_bits: D::BITS,
+        });
         // `transpose(false)` is type-system filler; real trim lowering lands with the backend wiring.
-        CommitTrimTensor::new(self.device, self.inner.transpose(false))
+        CommitTrimTensor::new(
+            self.device,
+            self.inner.transpose(false),
+            self.time_extent,
+            self.tag_write,
+        )
     }
 }
 // ANCHOR_END: commit_trim_impl
 
 // ANCHOR: commit_cast_impl
-impl<'l, P: CanApplyCommitCast, D: MaterializableScalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend>
-    TuTensor<'l, { Tu::Main }, P, D, Chip, Cluster, Slice, Time, Packet, B>
+impl<
+    'l,
+    P: CanApplyCommitCast,
+    D: MaterializableScalar,
+    Chip: M,
+    Cluster: M,
+    Slice: M,
+    Time: M,
+    Packet: M,
+    B: Backend,
+    E: TimeExtent,
+> TuTensor<'l, { Tu::Main }, P, D, Chip, Cluster, Slice, Time, Packet, B, E>
 {
-    /// Runs the Commit Adapter's type-casting stage.
-    ///
-    /// Folds the `f32` → `bf16` cast into the commit path, leaving the
-    /// [Cast Engine](crate::engine::cast) free for sub-context Vector Engine
-    /// work. See [`CommitCast`](crate::prelude::CommitCast) for why this is the
-    /// only conversion, and [`commit_cast_relu`](Self::commit_cast_relu) for the
-    /// variant that fuses a ReLU.
-    ///
-    /// Available only in the main context.
+    /// Casts `f32` to `bf16` on the main commit path, leaving the Vector Engine free.
     #[primitive(TuTensor::commit_cast)]
     pub fn commit_cast<OutD: Scalar>(
         self,
-    ) -> CommitCastTensor<'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B>
+    ) -> CommitCastTensor<'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B, E>
     where
         D: CommitCast<OutD>,
     {
         verify_commit_cast::<Packet>();
-        CommitCastTensor::new(self.device, self.inner.map(|v| v.cast()))
+        CommitCastTensor::new(self.device, self.inner.map(D::cast), self.time_extent, self.tag_write)
     }
 
     /// The same cast with a ReLU fused in, clamping negative values to zero.
@@ -183,12 +235,17 @@ impl<'l, P: CanApplyCommitCast, D: MaterializableScalar, Chip: M, Cluster: M, Sl
     #[primitive(TuTensor::commit_cast_relu)]
     pub fn commit_cast_relu<OutD: Scalar>(
         self,
-    ) -> CommitCastTensor<'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B>
+    ) -> CommitCastTensor<'l, { Tu::Main }, OutD, Chip, Cluster, Slice, Time, Packet, B, E>
     where
         D: CommitCast<OutD>,
     {
         verify_commit_cast::<Packet>();
-        CommitCastTensor::new(self.device, self.inner.map(|v| v.cast_relu()))
+        CommitCastTensor::new(
+            self.device,
+            self.inner.map(D::cast_relu),
+            self.time_extent,
+            self.tag_write,
+        )
     }
 }
 // ANCHOR_END: commit_cast_impl
@@ -208,20 +265,15 @@ impl<'l, P: CanApplyCommitValidCountPack, D: Scalar, Chip: M, Cluster: M, Slice:
         _valid_count: usize,
     ) -> CommitValidCountPackTensor<'l, { Tu::Sub }, D, Chip, Cluster, Slice, Time, Packet, B> {
         verify_commit_valid_count_pack::<D, Time, Packet>();
-        CommitValidCountPackTensor::new(self.device, self.inner.transpose(false))
+        CommitValidCountPackTensor::new(self.device, self.inner.transpose(false), self.tag_write)
     }
 }
 // ANCHOR_END: commit_valid_count_pack_impl
 
 /// Validates the Commit Adapter's trimming stage via [`furiosa_opt_lower::config_commit_trim`]
 /// (width / resize rules documented there).
-pub(crate) fn verify_commit_trim<D: Scalar, Packet: M, OutPacket: M>() {
-    config_commit_trim(CommitTrimInput {
-        in_packet: Packet::to_value(),
-        out_packet: OutPacket::to_value(),
-        element_bits: D::BITS,
-    })
-    .unwrap_or_else(|message| panic!("{message}"));
+pub(crate) fn verify_commit_trim(input: CommitTrimInput) {
+    config_commit_trim(input).unwrap_or_else(|message| panic!("{message}"));
 }
 
 /// Validates the Commit Adapter's `f32` to `bf16` conversion.
@@ -253,37 +305,65 @@ mod tests {
 
         #[test]
         fn full_trim() {
-            verify_commit_trim::<i8, m![N # 32], m![N]>();
+            verify_commit_trim(CommitTrimInput {
+                in_packet: <m![N # 32]>::to_value(),
+                out_packet: <m![N]>::to_value(),
+                element_bits: <i8 as crate::scalar::Scalar>::BITS,
+            });
         }
 
         #[test]
         fn partial_trim() {
-            verify_commit_trim::<i8, m![N # 32], m![N # 16]>();
+            verify_commit_trim(CommitTrimInput {
+                in_packet: <m![N # 32]>::to_value(),
+                out_packet: <m![N # 16]>::to_value(),
+                element_bits: <i8 as crate::scalar::Scalar>::BITS,
+            });
         }
 
         #[test]
         fn no_trim() {
-            verify_commit_trim::<i8, m![N # 32], m![N # 32]>();
+            verify_commit_trim(CommitTrimInput {
+                in_packet: <m![N # 32]>::to_value(),
+                out_packet: <m![N # 32]>::to_value(),
+                element_bits: <i8 as crate::scalar::Scalar>::BITS,
+            });
         }
 
         #[test]
         fn bf16() {
-            verify_commit_trim::<bf16, m![N # 16], m![N]>();
+            verify_commit_trim(CommitTrimInput {
+                in_packet: <m![N # 16]>::to_value(),
+                out_packet: <m![N]>::to_value(),
+                element_bits: <bf16 as crate::scalar::Scalar>::BITS,
+            });
         }
 
         #[test]
         fn f32() {
-            verify_commit_trim::<f32, m![N # 8], m![N]>();
+            verify_commit_trim(CommitTrimInput {
+                in_packet: <m![N # 8]>::to_value(),
+                out_packet: <m![N]>::to_value(),
+                element_bits: <f32 as crate::scalar::Scalar>::BITS,
+            });
         }
 
         #[test]
         fn single_time_step() {
-            verify_commit_trim::<i8, m![N # 32], m![N # 8]>();
+            verify_commit_trim(CommitTrimInput {
+                in_packet: <m![N # 32]>::to_value(),
+                out_packet: <m![N # 8]>::to_value(),
+                element_bits: <i8 as crate::scalar::Scalar>::BITS,
+            });
         }
 
         #[test]
         fn non_padding_resize() {
-            verify_commit_trim::<bf16, m![N # 16], m![N = 4]>();
+            verify_commit_trim(CommitTrimInput {
+                in_packet: <m![N # 16]>::to_value(),
+                out_packet: <m![N = 4]>::to_value(),
+                element_bits: <bf16 as crate::scalar::Scalar>::BITS,
+            });
         }
     }
 

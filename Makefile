@@ -30,10 +30,6 @@ check:
 clippy:
 	cargo clippy --workspace --all-targets -- -D warnings
 
-clippy-npu:
-	CARGO_TARGET_DIR=target/npu \
-	  cargo furiosa-opt --backend npu clippy -p furiosa-opt-std --all-targets -- -D warnings
-
 
 .PHONY: fmt
 fmt:

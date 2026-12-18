@@ -11,7 +11,7 @@ The table places axes before movement or compute operations are selected.
 
 | Dimension | Type | Defined in | Reduced in |
 |-----------|------|------------|------------|
-| `Chip` | Spatial | [HBM, DM](./spatial-temporal-dimensions.md#spatial-dimensions), [Stream](./spatial-temporal-dimensions.md#temporal-dimension) | [DMA](../moving-tensors/dma-engine.md) + [Vector](../computing-tensors/vector-engine/index.md) |
+| `Chip` | Spatial | [DRAM, DM](./spatial-temporal-dimensions.md#spatial-dimensions), [Stream](./spatial-temporal-dimensions.md#temporal-dimension) | [DMA](../moving-tensors/dma-engine.md) + [Vector](../computing-tensors/vector-engine/index.md) |
 | `Cluster` | Spatial | [DM](./spatial-temporal-dimensions.md#spatial-dimensions), [Stream](./spatial-temporal-dimensions.md#temporal-dimension) | [DMA](../moving-tensors/dma-engine.md) + [Vector](../computing-tensors/vector-engine/index.md) |
 | `Slice` | Spatial | [DM](./spatial-temporal-dimensions.md#spatial-dimensions), [Stream](./spatial-temporal-dimensions.md#temporal-dimension) | [Vector](../computing-tensors/vector-engine/index.md) |
 | `Lane` | Spatial | [TRF](./spatial-temporal-dimensions.md#spatial-dimensions) | [Contraction](../computing-tensors/contraction-engine/index.md) |
@@ -134,7 +134,7 @@ After identifying the `Cell`, use [Mapping Expressions](./mapping-expressions.md
 ### Physical Representations
 
 Storage and stream tensors split one mapping across hardware dimensions.
-An HBM representation may distribute channels across chips.
+A DRAM representation may distribute channels across chips.
 A DM representation may repartition those channels across slices.
 A stream representation may put the remaining dimensions in `Time` and `Packet`.
 [Spatial and Temporal Dimensions](./spatial-temporal-dimensions.md) follows one NCHW tensor through those representations with a concrete coordinate trace.

@@ -9,11 +9,11 @@ async fn test_f4_indexing() -> eyre::Result<()> {
     let input: Vec<u8> = (0..32).map(|_| rng.random::<u8>()).collect();
 
     let mut device = Device::new(f4_indexing.topology())?;
-    let input_hbm = HostTensor::<f4e2m1, m![N]>::from_buf(input.clone())
-        .to_hbm::<m![1], m![N]>(&mut device.pdma)
+    let input_dram = HostTensor::<f4e2m1, m![N]>::from_buf(input.clone())
+        .to_dram::<m![1], m![N]>(&mut device.pdma)
         .await?;
 
-    let output = launch(f4_indexing, (&mut device, &input_hbm)).await?;
+    let output = launch(f4_indexing, (&mut device, &input_dram)).await?;
     let output = output.to_host::<m![N]>(&mut device.pdma).await?.into_inner().into_buf();
 
     let mut expected = input[16..].to_vec();

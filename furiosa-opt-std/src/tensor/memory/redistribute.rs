@@ -96,68 +96,6 @@ impl CanRedistributeTo<ClusterSlice> for ChipSlice {}
 
 impl CanRedistributeTo<ClusterSlice> for ClusterSlice {}
 
-impl<D: Scalar, Chip: M, Cluster: M, Slice: M, Element: M, B: Backend> DmTensor<D, Chip, Cluster, Slice, Element, B> {
-    /// Swaps the two clusters; the output mapping does not record the selected source clusters.
-    #[primitive(DmTensor::cluster_swap)]
-    pub fn cluster_swap(
-        &self,
-    ) -> DmRedistributeView<'_, D, Chip, Cluster, Slice, Element, Element, NoAxesToSlice, ClusterSwap, B> {
-        self.view().cluster_swap()
-    }
-
-    /// Selects source chips by `shuffle_pattern[target] = source`.
-    /// The output mapping does not record the selected source chips.
-    #[primitive(DmTensor::chip_shuffle)]
-    pub fn chip_shuffle(
-        &self,
-        shuffle_pattern: impl AsRef<[usize]>,
-    ) -> DmRedistributeView<'_, D, Chip, Cluster, Slice, Element, Element, NoAxesToSlice, ChipShuffle, B> {
-        self.view().chip_shuffle(shuffle_pattern)
-    }
-
-    /// Selects an axis position per chip for a later DMA transfer.
-    /// The output mapping removes the axis but does not record the selected positions.
-    #[primitive(DmTensor::chip_slice)]
-    pub fn chip_slice<AxisToSlice: M, Element2: M>(
-        &self,
-        indices: impl AsRef<[usize]>,
-    ) -> DmRedistributeView<
-        '_,
-        D,
-        Chip,
-        Cluster,
-        Slice,
-        Element2,
-        Element,
-        AxesToSliceList<NoAxesToSlice, AxisToSlice>,
-        ChipSlice,
-        B,
-    > {
-        self.view().chip_slice::<AxisToSlice, Element2>(indices)
-    }
-
-    /// Selects an axis position per cluster for a later DMA transfer.
-    /// The output mapping removes the axis but does not record the selected positions.
-    #[primitive(DmTensor::cluster_slice)]
-    pub fn cluster_slice<AxisToSlice: M, Element2: M>(
-        &self,
-        indices: impl AsRef<[usize]>,
-    ) -> DmRedistributeView<
-        '_,
-        D,
-        Chip,
-        Cluster,
-        Slice,
-        Element2,
-        Element,
-        AxesToSliceList<NoAxesToSlice, AxisToSlice>,
-        ClusterSlice,
-        B,
-    > {
-        self.view().cluster_slice::<AxisToSlice, Element2>(indices)
-    }
-}
-
 #[doc(hidden)]
 pub trait AxesToSlice: std::fmt::Debug + Clone {
     type Indices: Copy + std::fmt::Debug;
@@ -233,20 +171,22 @@ impl<Axes: AxesToSlice, Element: M> M for AxisSlicedMapping<Axes, Element> {
     fn to_value() -> Mapping {
         Axes::axes_to_slice()
             .into_iter()
-            .fold(Element::to_value(), |element, axis| {
-                furiosa_opt_lower::tile_mapping(furiosa_opt_lower::TileMappingInput {
-                    index: axis,
-                    element,
-                    len: 1,
-                    hole_fill: PaddingKind::Top,
-                })
-                .unwrap_or_else(|error| panic!("{error}"))
-            })
+            .fold(Element::to_value(), slice_mapping_axis)
     }
 
     fn map(index: usize) -> Cell {
         Self::to_value().index(index)
     }
+}
+
+fn slice_mapping_axis(element: Mapping, axis: Mapping) -> Mapping {
+    furiosa_opt_lower::tile_mapping(furiosa_opt_lower::TileMappingInput {
+        index: axis,
+        element,
+        len: 1,
+        hole_fill: PaddingKind::Top,
+    })
+    .unwrap_or_else(|error| panic!("{error}"))
 }
 
 impl<'l, D: Scalar, Chip: M, Cluster: M, Slice: M, Element: M, B: Backend>

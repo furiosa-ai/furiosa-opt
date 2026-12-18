@@ -34,9 +34,11 @@
       + [Intra-Slice Reduce](./computing-tensors/vector-engine/intra-slice-reduce.md)
       + [Valid Count Generator](./computing-tensors/vector-engine/vcg.md)
     * [Inter-Slice Reducer](./computing-tensors/vector-engine/inter-slice-reducer.md)
-  + [Cast Engine](./computing-tensors/cast-engine.md)
+    * [Filter](./computing-tensors/vector-engine/filter.md)
+    * [Cast](./computing-tensors/vector-engine/cast.md)
   + [Transpose Engine](./computing-tensors/transpose-engine.md)
   + [Commit Adapter](./computing-tensors/commit-adapter.md)
+  + [Per Cluster](./computing-tensors/per-cluster.md)
 
 
   + [Case Study: Chip/Cluster Reduction](./kernel-examples/chip-cluster-reduce.md)

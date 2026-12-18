@@ -8,9 +8,9 @@ async fn test_view_broadcast() -> eyre::Result<()> {
 
     // Create input tensor with shape (A=512)(B=4).
     let input = HostTensor::<i32, m![A]>::from_vec((0..512).collect::<Vec<_>>());
-    let hbm1 = input.to_hbm::<m![1], m![A]>(&mut device.pdma).await?;
-    let hbm2 = hbm1.to_hbm::<{ Dma::Tensor }, m![A, B]>(&mut device.tdma);
-    let output = hbm2.to_host::<m![A, B]>(&mut device.pdma).await?;
+    let dram1 = input.to_dram::<m![1], m![A]>(&mut device.pdma).await?;
+    let dram2 = dram1.to_dram::<{ Dma::Tensor }, m![A, B]>(&mut device.tdma);
+    let output = dram2.to_host::<m![A, B]>(&mut device.pdma).await?;
 
     assert_eq!(
         output.into_vec(),

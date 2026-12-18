@@ -14,7 +14,7 @@ use crate::buffer::Waiters;
 use crate::device::Contention;
 use crate::driver::mailbox::IN_FLIGHT;
 use crate::driver::{Driver, Replies, Ticket};
-use crate::{Access, BufferSlice, Device, Error, Result};
+use crate::{Device, Error, Result};
 
 pub(super) struct Slots<F> {
     slots: Box<[Slot<F>]>,
@@ -59,7 +59,6 @@ impl<F: Epilogue> Slots<F> {
     pub(super) fn launch(
         self: &Arc<Self>,
         executable: &Executable,
-        held: &[(BufferSlice<'_>, Access)],
         bind: impl FnOnce(&mut Arguments) -> Result<F>,
     ) -> Result<Launch> {
         let (index, mut slot) = self.wait(|| {
@@ -72,8 +71,8 @@ impl<F: Epilogue> Slots<F> {
         })?;
         let generation = slot.generation.checked_add(1).ok_or(Error::Capacity)?;
         let submitted = bind(&mut slot.arguments).and_then(|future| {
-            slot.arguments.reserve(held.len());
-            slot.hardware = Some(self.submit(executable, &mut slot, held, future.profile())?);
+            slot.arguments.reserve();
+            slot.hardware = Some(self.submit(executable, &mut slot, future.profile())?);
             let mut storage = slot.storage.take().expect("an ended slot holds its epilogue storage");
             *storage = Some(future);
             slot.future = Some((storage, Arc::clone(&executable.device.driver), Replies::new()));
@@ -108,13 +107,7 @@ impl<F: Epilogue> Slots<F> {
         }
     }
 
-    fn submit(
-        &self,
-        executable: &Executable,
-        state: &mut State<F>,
-        held: &[(BufferSlice<'_>, Access)],
-        profile: Option<Profile>,
-    ) -> Result<Ticket> {
+    fn submit(&self, executable: &Executable, state: &mut State<F>, profile: Option<Profile>) -> Result<Ticket> {
         let device = &executable.device;
         let chips = u32::from(device.topology().chips);
         // Device memory a launch reaches is this device's, on every chip.
@@ -142,16 +135,12 @@ impl<F: Epilogue> Slots<F> {
                 }
             }
         }
-        for (view, _) in held {
-            whole(view.buffer(), view.chip_mask().count_ones(), "held memory")?;
+        for (buffer, chips) in state.arguments.held() {
+            whole(buffer, chips.count_ones(), "held memory")?;
         }
         // The clusters read the staged image while the launch runs.
         let image = executable.staging.slice(..).expect("a buffer holds its own range");
-        device.admit(|| {
-            state
-                .arguments
-                .acquire(held.iter().copied().chain([(image, Access::Read)]))
-        })?;
+        device.admit(|| state.arguments.acquire(image))?;
         let prepared = match Inline::new(device, state.arguments.operands()) {
             Some(inline) => Prepared::Inline(inline),
             None => {

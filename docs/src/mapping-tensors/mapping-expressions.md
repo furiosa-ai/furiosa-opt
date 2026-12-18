@@ -70,7 +70,7 @@ Call `Index::finalize()` to validate its scalar coordinates before treating it a
 Convert `Cell::OutOfBounds` with `CellExt::finalize(PaddingKind::Top)` for reads or `CellExt::finalize(PaddingKind::Bottom)` for writes.
 The formal definition of *holds* appears in [Tensor Semantics](./tensor-semantics.md).
 
-Device tensors such as `HbmTensor` and `DmTensor` have more complex representations spanning multiple mapping expressions; see [Spatial and Temporal Dimensions](./spatial-temporal-dimensions.md) for details.
+Device tensors such as `DramTensor` and `DmTensor` have more complex representations spanning multiple mapping expressions; see [Spatial and Temporal Dimensions](./spatial-temporal-dimensions.md) for details.
 
 ## Constructors
 
@@ -258,8 +258,7 @@ fn test_resize() {
 ### Tiling
 
 Tiling is implemented through indexed views: `tile` validates a mapping split, then creates a metadata view without copying data.
-The generic view API is `TensorView::tile<I, E2, LEN>(start)`.
-`I` is the mapping used to locate the tile, `E2` is the requested view mapping, `LEN` is the number of `I` cells in the tile, and `start` is the logical starting coordinate along `I`.
+In the example below, `DramTensorView::tile::<I, LEN, E2>(start)` selects `LEN` cells along the index mapping `I`, starting at logical coordinate `start`, and returns a view with mapping `E2`.
 
 ```rust
 # extern crate furiosa_opt_std;
@@ -267,19 +266,20 @@ The generic view API is `TensorView::tile<I, E2, LEN>(start)`.
 #
 # axes![A = 8, B = 512];
 #
-let tensor = HbmTensor::<bf16, m![1], m![A, B]>::new();
-let view = tensor.view(); // HbmTensorView::<'_, bf16, m![1], m![A, B]>
-let tile01 = view.tile::<m![B], 2, m![A, B = 2 # 512]>(0); // HbmTensorView::<'_, bf16, m![1], m![A, B = 2 # 512]>
-let tile23 = view.tile::<m![B], 2, m![A, B = 2 # 512]>(2); // HbmTensorView::<'_, bf16, m![1], m![A, B = 2 # 512]>
+let tensor = DramTensor::<bf16, m![1], m![A, B]>::new();
+let view = tensor.view(); // DramTensorView::<'_, bf16, m![1], m![A, B]>
+let tile01 = view.tile::<m![B], 2, m![A, B = 2 # 512]>(0); // DramTensorView::<'_, bf16, m![1], m![A, B = 2 # 512]>
+let tile23 = view.tile::<m![B], 2, m![A, B = 2 # 512]>(2); // DramTensorView::<'_, bf16, m![1], m![A, B = 2 # 512]>
 ```
 
-The HBM example uses `I = m![B]`, `LEN = 2`, and `E2 = m![A, B = 2 # 512]`.
+The DRAM example uses `I = m![B]`, `LEN = 2`, and `E2 = m![A, B = 2 # 512]`.
 The `B = 2 # 512` mapping gives the view two live `B` positions inside a 512-cell physical extent; without that footprint, the split does not validate against the source mapping.
 `start = 0` and `start = 2` are logical `B` coordinates, so these views cover ranges `0..2` and `2..4`.
 They are starts, not a separate tile-number API.
 
 Read views fill cells outside the tile with `PaddingKind::Top`; mutable views require `PaddingKind::Bottom` there so writes cannot escape the tile.
-HBM and DM expose tier-specific tile wrappers, while TRF, VRF, and DPE use the generic view; `HostTensor` has no view/tile API.
+DRAM and DM expose tier-specific tile wrappers, such as `chip_tile` and `cluster_tile`.
+VRF has dedicated whole-tensor views without tiling; `HostTensor` has no view/tile API.
 
 ### Stride and Modulo
 
@@ -394,7 +394,7 @@ The following example tiles by block using `m![B / 32]` and creates overlapping 
 # extern crate furiosa_opt_std;
 # use furiosa_opt_std::prelude::*;
 # axes![A = 8, B = 512];
-let tensor = HbmTensor::<bf16, m![1], m![A, B]>::new();
+let tensor = DramTensor::<bf16, m![1], m![A, B]>::new();
 for i in 0..15 {
     let tile = tensor.view().tile::<m![B / 32], 2, m![A, B / 32 = 2 # 16, B % 32]>(i);
 }

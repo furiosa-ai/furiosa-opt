@@ -18,6 +18,9 @@ pub enum Argument<'a> {
     /// Mapped pinned host memory the launch's device-issued DMA may read or write; the launch
     /// holds it as a whole, excluding everything except distinct ordered launches on the same registration.
     Host(HostBufferSliceMut<'a>),
+    /// Memory the device reaches through another operand's contents, held with the access given
+    /// until the hardware finishes; it binds no operand, and must cover every chip of the device.
+    Hold(BufferSlice<'a>, Access),
 }
 
 impl<'a> From<BufferSlice<'a>> for Argument<'a> {
@@ -46,6 +49,8 @@ impl Argument<'_> {
 /// Operand storage allocated once at load and empty when the bind callback fills it.
 pub struct Arguments {
     values: Vec<Operand>,
+    /// Memory held beside the operands, with the chips each view selects.
+    held: Vec<(Buffer, u8, Access)>,
     access: Lease,
     owner: Owner,
     limit: usize,
@@ -57,6 +62,7 @@ impl Arguments {
     pub(crate) fn new(capacity: usize, device: Weak<Device>) -> Self {
         Self {
             values: Vec::with_capacity(capacity),
+            held: Vec::new(),
             access: Lease::new(capacity + IMAGE),
             owner: Owner::Unordered,
             limit: capacity,
@@ -70,6 +76,9 @@ impl Arguments {
     /// one slot twice. A host operand's memory is [`Error::Busy`] while another device access
     /// holds it.
     pub fn bind(&mut self, index: usize, argument: Argument<'_>) -> Result<()> {
+        if let Argument::Hold(..) = argument {
+            return Err(Error::Invalid("held memory binds no operand".into()));
+        }
         if index >= self.limit {
             return Err(Error::Capacity);
         }
@@ -87,23 +96,38 @@ impl Arguments {
         }
     }
 
+    /// Holds `view` with `access` beside the operands until the hardware finishes. The launch
+    /// checks it with the operands: [`Error::ForeignBuffer`] unless its device placed it,
+    /// [`Error::Invalid`] unless it covers every chip.
+    pub fn hold(&mut self, view: BufferSlice<'_>, access: Access) -> Result<()> {
+        self.held.push((view.retain(), view.chip_mask(), access));
+        Ok(())
+    }
+
+    /// The held memory, each with the chips its view selected.
+    pub(super) fn held(&self) -> impl Iterator<Item = (&Buffer, u8)> {
+        self.held.iter().map(|(buffer, chips, _)| (buffer, *chips))
+    }
+
     /// Makes `owner` the owner of the memory the next binding holds.
     pub(super) fn set_owner(&mut self, owner: Owner) {
         self.owner = owner;
     }
 
-    /// Room for `regions` the caller holds beside the operands and the staged image.
-    pub(super) fn reserve(&mut self, regions: usize) {
-        if self.limit + IMAGE + regions > self.access.capacity() {
-            self.access = Lease::new(self.limit + IMAGE + regions);
+    /// Room for the held memory beside the operands and the staged image.
+    pub(super) fn reserve(&mut self) {
+        let regions = self.limit + IMAGE + self.held.len();
+        if regions > self.access.capacity() {
+            self.access = Lease::new(regions);
         }
     }
 
-    pub(super) fn acquire<'s, 'a: 's>(
-        &'s mut self,
-        held: impl IntoIterator<Item = (BufferSlice<'a>, Access)>,
-    ) -> Result<()> {
+    /// Holds the operands, the held memory and `image`, the staged program the clusters read.
+    pub(super) fn acquire(&mut self, image: BufferSlice<'_>) -> Result<()> {
         self.access.set_owner(self.owner);
+        let held = self.held.iter().map(|(buffer, _, access)| {
+            Region::from((buffer.slice(..).expect("a buffer holds its own range"), *access))
+        });
         self.access.extend(
             self.values
                 .iter()
@@ -127,10 +151,8 @@ impl Arguments {
                     )),
                     Operand::Unbound | Operand::Value(_) => None,
                 })
-                .chain(
-                    held.into_iter()
-                        .map(|(view, access)| Region::from((view as BufferSlice<'s>, access))),
-                ),
+                .chain(held)
+                .chain([Region::from((image, Access::Read))]),
         )
     }
 
@@ -141,6 +163,7 @@ impl Arguments {
     pub(crate) fn clear(&mut self) {
         self.access.clear();
         self.values.clear();
+        self.held.clear();
     }
 
     /// The operands bound so far, in argument order.

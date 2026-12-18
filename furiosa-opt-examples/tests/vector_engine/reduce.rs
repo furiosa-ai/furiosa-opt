@@ -19,10 +19,10 @@ async fn test_ve_intra_slice_reduce_add_fxp_sat() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A, R]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_intra_slice_reduce_add_fxp_sat, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_intra_slice_reduce_add_fxp_sat, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: saturating add across R axis
     let expected: Tensor<i32, m![A]> = input.into_inner().reduce(|x, y| x.saturating_add(y), 0, false);
@@ -37,10 +37,10 @@ async fn test_ve_intra_slice_reduce_max_i32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A, R]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_intra_slice_reduce_max_i32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_intra_slice_reduce_max_i32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: max across R axis
     let expected: Tensor<i32, m![A]> = input.into_inner().reduce(|x, y| x.max(y), i32::MIN, false);
@@ -55,10 +55,10 @@ async fn test_ve_intra_slice_reduce_min_i32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A, R]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_intra_slice_reduce_min_i32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_intra_slice_reduce_min_i32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: min across R axis
     let expected: Tensor<i32, m![A]> = input.into_inner().reduce(|x, y| x.min(y), i32::MAX, false);
@@ -73,10 +73,10 @@ async fn test_ve_intra_slice_reduce_add_f32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![A, R]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_intra_slice_reduce_add_f32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_intra_slice_reduce_add_f32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: sum across R axis
     let expected: Tensor<f32, m![A]> = input.into_inner().reduce_add();
@@ -91,10 +91,10 @@ async fn test_ve_intra_slice_reduce_max_f32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![A, R]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_intra_slice_reduce_max_f32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_intra_slice_reduce_max_f32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: max across R axis
     let expected: Tensor<f32, m![A]> = input.into_inner().reduce(|x, y| x.max(y), f32::NEG_INFINITY, false);
@@ -109,10 +109,10 @@ async fn test_ve_intra_slice_reduce_min_f32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![A, R]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_intra_slice_reduce_min_f32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_intra_slice_reduce_min_f32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: min across R axis
     let expected: Tensor<f32, m![A]> = input.into_inner().reduce(|x, y| x.min(y), f32::INFINITY, false);
@@ -129,10 +129,10 @@ async fn test_ve_intra_slice_reduce_split_time_packet() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![R, A]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_intra_slice_reduce_split_time_packet, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_intra_slice_reduce_split_time_packet, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: saturating add across R axis (R=4, no padding, full reduce)
     let expected: Tensor<i32, m![A]> = input.into_inner().reduce(|x, y| x.saturating_add(y), 0, false);
@@ -151,10 +151,10 @@ async fn test_ve_inter_slice_reduce_add_sat_i32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![R, A]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_inter_slice_reduce_add_sat_i32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_inter_slice_reduce_add_sat_i32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     let expected: Tensor<i32, m![A]> = input.into_inner().reduce(|x, y| x.saturating_add(y), 0, false);
     assert_eq!(expected.into_vec(), result.into_vec());
@@ -168,10 +168,10 @@ async fn test_ve_inter_slice_reduce_max_i32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![R, A]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_inter_slice_reduce_max_i32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_inter_slice_reduce_max_i32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     let expected: Tensor<i32, m![A]> = input.into_inner().reduce(|x, y| x.max(y), i32::MIN, false);
     assert_eq!(expected.into_vec(), result.into_vec());
@@ -185,10 +185,10 @@ async fn test_ve_inter_slice_reduce_add_f32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![R, A]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_inter_slice_reduce_add_f32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_inter_slice_reduce_add_f32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     let expected: Tensor<f32, m![A]> = input.into_inner().reduce_add();
     assert_f32_vec_eq(&expected.into_vec(), &result.into_vec());
@@ -202,10 +202,10 @@ async fn test_ve_inter_slice_reduce_add_padded_f32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![R3, A]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_inter_slice_reduce_add_padded_f32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_inter_slice_reduce_add_padded_f32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     let expected: Tensor<f32, m![A]> = input.into_inner().reduce_add();
     assert_f32_vec_eq(&expected.into_vec(), &result.into_vec());
@@ -223,10 +223,10 @@ async fn test_ve_vru_then_vau_i32() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![R, A]>::rand(&mut rng);
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_vru_then_vau_i32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_vru_then_vau_i32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Expected: saturating_add across R, then +100 per element
     let reduced: Tensor<i32, m![A]> = input.into_inner().reduce(|x, y| x.saturating_add(y), 0, false);

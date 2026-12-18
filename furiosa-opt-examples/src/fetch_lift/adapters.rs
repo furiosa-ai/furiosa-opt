@@ -8,8 +8,8 @@ axes![Oct = 8];
 #[device(chip = 1)]
 pub fn fetch_slice_lift_then_cast(
     device: &mut Device,
-    input: &HbmTensor<i8, Chip, m![A, H, Oct]>,
-) -> HbmTensor<i32, Chip, m![A, H, Oct]> {
+    input: &DramTensor<i8, Chip, m![A, H, Oct]>,
+) -> DramTensor<i32, Chip, m![A, H, Oct]> {
     let dm: DmTensor<i8, Chip, Cluster, Slice, m![H, Oct]> =
         input.to_dm::<Cluster, Slice, m![H, Oct]>(&mut device.tdma);
 
@@ -23,7 +23,7 @@ pub fn fetch_slice_lift_then_cast(
         .commit_trim::<m![Oct]>()
         .commit();
 
-    result.to_hbm::<m![A, H, Oct]>(&mut device.tdma)
+    result.to_dram::<m![A, H, Oct]>(&mut device.tdma)
 }
 
 axes![Code = 16];
@@ -32,8 +32,8 @@ axes![Code = 16];
 #[device(chip = 1)]
 pub fn fetch_slice_lift_table_lookup(
     device: &mut Device,
-    input: &HbmTensor<f4e2m1, Chip, m![A, H, Code]>,
-) -> HbmTensor<f32, Chip, m![A, H, Code]> {
+    input: &DramTensor<f4e2m1, Chip, m![A, H, Code]>,
+) -> DramTensor<f32, Chip, m![A, H, Code]> {
     let dm: DmTensor<f4e2m1, Chip, Cluster, Slice, m![H, Code]> =
         input.to_dm::<Cluster, Slice, m![H, Code]>(&mut device.tdma);
 
@@ -48,7 +48,7 @@ pub fn fetch_slice_lift_table_lookup(
         .commit_trim::<m![Code % 8]>()
         .commit();
 
-    result.to_hbm::<m![A, H, Code]>(&mut device.tdma)
+    result.to_dram::<m![A, H, Code]>(&mut device.tdma)
 }
 
 axes![Red = 4, Z = 2];
@@ -57,8 +57,8 @@ axes![Red = 4, Z = 2];
 #[device(chip = 1)]
 pub fn fetch_cluster_lift_inter_slice_reduce(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![Row, Red, Z, Oct]>,
-) -> HbmTensor<i32, Chip, m![Z, Row, Oct]> {
+    input: &DramTensor<i32, Chip, m![Row, Red, Z, Oct]>,
+) -> DramTensor<i32, Chip, m![Z, Row, Oct]> {
     let dm: DmTensor<i32, Chip, m![2], m![Row, Red], m![Z, Oct]> =
         input.to_dm::<m![2], m![Row, Red], m![Z, Oct]>(&mut device.tdma);
 
@@ -74,7 +74,7 @@ pub fn fetch_cluster_lift_inter_slice_reduce(
         .commit_trim::<m![Oct]>()
         .commit();
 
-    result.to_hbm::<m![Z, Row, Oct]>(&mut device.tdma)
+    result.to_dram::<m![Z, Row, Oct]>(&mut device.tdma)
 }
 
 axes![P128 = 128, Zp = 2, Act = 8, Dot = 32, Out = 8];
@@ -87,9 +87,9 @@ type ZeroPointLane = m![Out];
 #[device(chip = 1)]
 pub fn lift_zero_point_sub_contract(
     device: &mut Device,
-    input: &HbmTensor<i8, Chip, m![P128, Zp, Act, Dot]>,
-    weight: &HbmTensor<i8, Chip, m![P128, Zp, Out, Dot]>,
-) -> HbmTensor<i32, Chip, m![P128, Zp, Act, Out]> {
+    input: &DramTensor<i8, Chip, m![P128, Zp, Act, Dot]>,
+    weight: &DramTensor<i8, Chip, m![P128, Zp, Out, Dot]>,
+) -> DramTensor<i32, Chip, m![P128, Zp, Act, Out]> {
     let input_dm = input.to_dm::<Cluster, ZeroPointSlice, m![Zp, Act, Dot]>(&mut device.tdma);
     let weight_dm = weight.to_dm::<Cluster, LiftedZeroPointSlice, m![Out, Dot]>(&mut device.tdma);
 
@@ -115,5 +115,5 @@ pub fn lift_zero_point_sub_contract(
         .commit_trim::<m![Out]>()
         .commit();
 
-    result.to_hbm::<m![P128, Zp, Act, Out]>(&mut device.tdma)
+    result.to_dram::<m![P128, Zp, Act, Out]>(&mut device.tdma)
 }

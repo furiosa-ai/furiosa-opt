@@ -1,5 +1,6 @@
 //! Pinned host storage and borrowed transfer views.
 
+mod alloc;
 mod view;
 pub use view::{HostBufferSlice, HostBufferSliceMut};
 
@@ -8,7 +9,6 @@ use std::ops::{Deref, DerefMut};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::{Arc, Mutex};
 
-use dma_heap::{Heap, HeapKind};
 use memmap2::MmapRaw;
 
 use crate::arch::rngd;
@@ -24,25 +24,33 @@ pub struct Pinned {
     registration: Option<Arc<Registration>>,
     /// Bytes the caller asked for; the mapping is page-rounded past them.
     bytes: usize,
+    /// Fixed backing page size when known; `None` when chosen dynamically by the kernel.
+    page_size: Option<usize>,
 }
 
 impl Pinned {
     /// `len` zeroed bytes of page-locked memory; [`Error::Invalid`] for empty memory.
+    ///
+    /// Prefers HugeTLB-backed DMA-BUF pages for large allocations and falls back to standard pages
+    /// when unavailable. Call [`Pinned::page_size`] to inspect the backing page size.
     pub fn zeroed(len: usize) -> Result<Self> {
         if len == 0 {
             return Err(Error::Invalid("empty memory cannot be pinned".into()));
         }
-        let fd = Heap::new(HeapKind::System)
-            .and_then(|heap| heap.allocate(len))
-            .map_err(|why| Error::Device(format!("allocating {len} bytes of pinned memory: {why}")))?;
-        Self::new(fd, len)
+        let (mmap, fd, page_size) = alloc::allocate(len)?;
+        Ok(Self::from_parts(mmap, fd, len, page_size))
     }
 
+    #[cfg(test)]
     pub(crate) fn new(fd: OwnedFd, bytes: usize) -> Result<Self> {
         // SAFETY: this allocation owns the file and its only mapping.
         let mmap = MmapRaw::map_raw(&fd)
             .map_err(|why| Error::Device(format!("mapping {bytes} bytes of pinned memory: {why}")))?;
-        Ok(Self {
+        Ok(Self::from_parts(mmap, fd, bytes, None))
+    }
+
+    fn from_parts(mmap: MmapRaw, fd: OwnedFd, bytes: usize, page_size: Option<usize>) -> Self {
+        Self {
             mmap,
             dmabuf: Arc::new(DmaBuf {
                 fd,
@@ -50,7 +58,8 @@ impl Pinned {
             }),
             registration: None,
             bytes,
-        })
+            page_size,
+        }
     }
 
     /// Borrows a range of bytes without losing the DMA-buf or its byte offset.
@@ -100,6 +109,13 @@ impl Pinned {
     /// Always false: [`Pinned::zeroed`] refuses empty memory.
     pub fn is_empty(&self) -> bool {
         self.bytes == 0
+    }
+
+    /// Backing page size in bytes when fixed by the allocator (for example `1 GiB` or `2 MiB`
+    /// HugeTLB, or the host base page size for shmem), or `None` when the kernel chooses variable
+    /// page orders (such as `/dev/dma_heap/system`).
+    pub fn page_size(&self) -> Option<usize> {
+        self.page_size
     }
 
     fn range(&self, range: impl RangeBounds<usize>) -> std::ops::Range<usize> {
@@ -364,6 +380,15 @@ mod tests {
         lease.poison();
         drop(lease);
         assert!(std::panic::catch_unwind(|| format!("{host:?}")).is_err());
+    }
+
+    /// Each half of a split keeps its place in the DMA-buf the driver addresses.
+    #[test]
+    fn splits_keep_their_offsets() {
+        let mut pinned = crate::test::pinned();
+        let (head, tail) = pinned.slice_mut(16..).split_at(32);
+        assert_eq!((head.len(), tail.len()), (32, 4096 - 48));
+        assert_eq!((head.pinned.unwrap().offset(), tail.pinned.unwrap().offset()), (16, 48));
     }
 
     /// Empty pinned memory is the caller's invalid request.

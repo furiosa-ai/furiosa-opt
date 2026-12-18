@@ -5,12 +5,13 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Wake, Waker};
 use std::thread::JoinHandle;
 use std::thread::Thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Contention, Work};
 
 /// Each device's thread: it spins on a core while any launch or transfer runs, so completions are
-/// seen at once, and wakes every [`IDLE_POLL`] while idle.
+/// seen at once, and wakes every [`IDLE_POLL`] while idle. Every [`REPORT_INTERVAL`] it also
+/// reports the device memory in use to the driver.
 pub(crate) struct Worker {
     /// Wakes the thread from its idle wait when work it must collect was published.
     waker: Waker,
@@ -24,6 +25,7 @@ impl Worker {
         let shutdown = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&shutdown);
         let thread = std::thread::spawn(move || {
+            let mut reported: Option<Instant> = None;
             loop {
                 if work.complete(Contention::Skip) {
                     if stopped.load(Ordering::Acquire) {
@@ -31,6 +33,10 @@ impl Worker {
                         return;
                     }
                     std::thread::park_timeout(IDLE_POLL);
+                }
+                if reported.is_none_or(|at| at.elapsed() >= REPORT_INTERVAL) {
+                    work.report();
+                    reported = Some(Instant::now());
                 }
                 std::hint::spin_loop();
             }
@@ -88,6 +94,8 @@ impl Wake for Unpark {
 
 /// How often an idle worker looks for progress nobody woke it for.
 const IDLE_POLL: Duration = Duration::from_millis(1);
+/// How often the worker shows the driver the device memory its allocator holds.
+const REPORT_INTERVAL: Duration = Duration::from_secs(1);
 
 #[cfg(test)]
 mod tests {

@@ -60,7 +60,8 @@ impl ToPlacements for Topology {
 }
 
 impl Placement {
-    pub(crate) fn place(Topology { chips: count, pes }: Topology, mut chips: Vec<u8>) -> Vec<Self> {
+    /// Every placement of `topology` on `chips`, lowest chips and PEs first.
+    pub fn place(Topology { chips: count, pes }: Topology, mut chips: Vec<u8>) -> Vec<Self> {
         fn subsets(chips: &[u8], count: usize) -> Vec<Vec<u8>> {
             match chips {
                 _ if count == 0 => vec![Vec::new()],

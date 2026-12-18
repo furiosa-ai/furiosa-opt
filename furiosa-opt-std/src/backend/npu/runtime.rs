@@ -8,8 +8,8 @@ use super::registry;
 use crate::Error;
 use crate::backend::{Allocation, Runtime};
 use crate::runtime::{
-    Access, DeviceOutput, DeviceSend, HbmBufferSlice, HbmBufferSliceMut, HostBufferSlice, HostBufferSliceMut, Launched,
-    Placement, Region, Submitted, Topology, Usage, launch_memory,
+    Access, Bind, DeviceOutput, DeviceSend, DramBufferSlice, DramBufferSliceMut, HostBufferSlice, HostBufferSliceMut,
+    Launched, Placement, Region, Submitted, Topology, Usage, launch_memory,
 };
 
 impl Runtime for Npu {
@@ -44,9 +44,13 @@ impl Runtime for Npu {
         Ok(device.device.alloc(kind, bytes)?)
     }
 
+    fn owns(device: &Self::Device, buffer: &rt::Buffer) -> bool {
+        device.device.owns(buffer)
+    }
+
     async fn write<'a>(
         device: &Self::Device,
-        pairs: Vec<(HostBufferSlice<'a>, HbmBufferSliceMut<'a, Self>)>,
+        pairs: Vec<(HostBufferSlice<'a>, DramBufferSliceMut<'a, Self>)>,
     ) -> Result<(), Error> {
         let mut pieces = Vec::with_capacity(pairs.len());
         for (host, to) in pairs {
@@ -59,17 +63,19 @@ impl Runtime for Npu {
         Ok(device.device.write(pieces).await?)
     }
 
-    async fn read(
+    async fn read<'a>(
         device: &Self::Device,
-        from: HbmBufferSlice<'_, Self>,
-        host: HostBufferSliceMut<'_>,
+        pairs: Vec<(DramBufferSlice<'a, Self>, HostBufferSliceMut<'a>)>,
     ) -> Result<(), Error> {
-        let Region { chips, bytes } = from.region;
-        let len = bytes.len();
-        let host = host.0;
-        let views = from.buffer.slice(bytes)?.chips().enumerate();
-        let views = views.filter(|(rank, _)| chips & 1 << rank != 0).map(|(_, view)| view);
-        Ok(device.device.read(views.zip(host.chunks(len))).await?)
+        let mut pieces = Vec::with_capacity(pairs.len());
+        for (from, host) in pairs {
+            let Region { chips, bytes } = from.region;
+            let len = bytes.len();
+            let views = from.buffer.slice(bytes)?.chips().enumerate();
+            let views = views.filter(|(rank, _)| chips & 1 << rank != 0).map(|(_, view)| view);
+            pieces.extend(views.zip(host.0.chunks(len)));
+        }
+        Ok(device.device.read(pieces).await?)
     }
 
     fn synchronize(device: &Self::Device) -> impl Future<Output = Result<(), Error>> + Send + use<> {
@@ -95,30 +101,42 @@ impl Runtime for Npu {
             // A refusal of ours leaves the runtime's binding as a placeholder and is reported as ours.
             let mut refused = None;
             // Each tensor's memory binds as a view of its bytes on every chip, one at a time.
-            let launched = function.launch(rt::Each::new(|bind| {
-                launch_memory(&args, output, &mut |memory, access| {
-                    let view = memory
-                        .buffer
-                        .slice(memory.region.bytes)
-                        .expect("a slice lies inside its buffer");
-                    Ok(bind(match access {
-                        Access::Read => rt::Argument::Read(view),
-                        Access::Write => rt::Argument::Write(view),
-                    })?)
-                })
-                .map_err(|error| match error {
+            let arguments = rt::Each::new(|bind| {
+                launch_memory(&args, output, &mut Arguments(bind)).map_err(|error| match error {
                     Error::Device(error) => error,
                     error => {
                         refused = Some(error);
                         rt::Error::Invalid(String::new())
                     }
                 })
-            }));
+            });
+            let launched = function.launch(arguments);
             match refused {
                 Some(error) => Err(error),
                 None => Ok(Some(launched?)),
             }
         })())
+    }
+}
+
+/// Hands the runtime each slot and hold as it comes.
+struct Arguments<'f, 'a>(&'f mut dyn FnMut(rt::Argument<'a>) -> rt::Result<()>);
+
+impl<'a> Bind<'a, Npu> for Arguments<'_, 'a> {
+    fn slot(&mut self, memory: DramBufferSlice<'a, Npu>, access: Access) -> Result<(), Error> {
+        memory.check_every_chip()?;
+        let view = memory.buffer.slice(memory.region.bytes)?;
+        Ok((self.0)(match access {
+            Access::Read => rt::Argument::Read(view),
+            Access::Write => rt::Argument::Write(view),
+        })?)
+    }
+
+    fn hold(&mut self, memory: DramBufferSlice<'a, Npu>, access: Access) -> Result<(), Error> {
+        Ok((self.0)(rt::Argument::Hold(
+            memory.buffer.slice(memory.region.bytes)?,
+            access,
+        ))?)
     }
 }
 
@@ -141,6 +159,10 @@ impl Allocation for rt::Buffer {
 
     fn alias(&self, bytes: impl RangeBounds<usize>) -> Result<Self, Error> {
         Ok(rt::Buffer::alias(self, bytes)?)
+    }
+
+    fn join(&self, next: &Self) -> Option<Self> {
+        rt::Buffer::join(self, next)
     }
 
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send + use<> {

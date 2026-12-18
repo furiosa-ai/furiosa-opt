@@ -11,8 +11,8 @@ fn loads_under_a_blocking_executor() -> eyre::Result<()> {
     futures_executor::block_on(async {
         let mut device = Device::new(four_pe_add.topology())?;
         let input = HostTensor::<i32, m![P4]>::from_vec((0..<m![P4]>::SIZE as i32).collect::<Vec<_>>());
-        let input_hbm = input.to_hbm(&mut device.pdma).await?;
-        let out = launch(four_pe_add, (&mut device, &input_hbm)).await?;
+        let input_dram = input.to_dram(&mut device.pdma).await?;
+        let out = launch(four_pe_add, (&mut device, &input_dram)).await?;
         let expected = (0..<m![P4]>::SIZE as i32).map(|x| x + 1).collect::<Vec<_>>();
         assert_eq!(out.to_host::<m![P4]>(&mut device.pdma).await?.into_vec(), expected);
         Ok(())

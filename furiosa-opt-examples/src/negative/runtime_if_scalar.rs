@@ -22,8 +22,8 @@ type Row = DmTensor<i32, Chip, m![1], m![N / 4], m![N % 4]>;
 #[device(chip = 1, pe = 4)]
 pub fn runtime_if_scalar_immediate(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![N]>,
-) -> HbmTensor<i32, Chip, m![N]> {
+    input: &DramTensor<i32, Chip, m![N]>,
+) -> DramTensor<i32, Chip, m![N]> {
     let input_dm: Row = input.to_dm(&mut device.tdma);
     let mut result: Row = DmTensor::new();
     for i in 0..2 {
@@ -41,27 +41,30 @@ pub fn runtime_if_scalar_immediate(
             .commit_trim::<m![N % 4]>()
             .commit();
     }
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// A float branch result feeds only a discarded calculation, yet merging it requires a core slot.
 #[device(chip = 1, pe = 4)]
 pub fn runtime_if_discarded_float(
     device: &mut Device,
-    pick: &HbmScalar<usize>,
-    input: &HbmTensor<f32, Chip, m![N]>,
-) -> HbmTensor<f32, Chip, m![N]> {
+    pick: &DramScalar<usize>,
+    input: &DramTensor<f32, Chip, m![N]>,
+) -> DramTensor<f32, Chip, m![N]> {
     let pick = pick.to_spm(&mut device.tdma);
     let coefficient = if pick == 0 { 1.0f32 } else { 2.0f32 };
     let _discarded = -coefficient;
     let input_dm = input.to_dm::<m![1], m![N / 4], m![N % 4]>(&mut device.tdma);
-    input_dm.to_hbm(&mut device.tdma)
+    input_dm.to_dram(&mut device.tdma)
 }
 
 /// An observable overflow flag from `overflowing_add` must not be discarded.
 #[device(chip = 1)]
-pub fn overflowing_add_flag(device: &mut Device, input_hbm: &HbmTensor<i8, Chip, m![N]>) -> HbmTensor<i8, Chip, m![N]> {
-    let input = input_hbm.to_dm::<m![1], m![N / 4], m![N % 4]>(&mut device.tdma);
+pub fn overflowing_add_flag(
+    device: &mut Device,
+    input_dram: &DramTensor<i8, Chip, m![N]>,
+) -> DramTensor<i8, Chip, m![N]> {
+    let input = input_dram.to_dm::<m![1], m![N / 4], m![N % 4]>(&mut device.tdma);
     let mut output = DmTensor::<i8, Chip, m![1], m![N / 4], m![N % 4]>::new();
     for i in 0..2usize {
         let (off, overflow) = i.overflowing_add(0);
@@ -70,13 +73,16 @@ pub fn overflowing_add_flag(device: &mut Device, input_hbm: &HbmTensor<i8, Chip,
         let dst = output.view_mut().tile::<m![N / 4], 128, m![N = 512 #{!} 1024]>(off);
         src.to_dm_view(&mut device.tdma, dst);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
 /// An observable overflow flag from `overflowing_sub` must not be discarded.
 #[device(chip = 1)]
-pub fn overflowing_sub_flag(device: &mut Device, input_hbm: &HbmTensor<i8, Chip, m![N]>) -> HbmTensor<i8, Chip, m![N]> {
-    let input = input_hbm.to_dm::<m![1], m![N / 4], m![N % 4]>(&mut device.tdma);
+pub fn overflowing_sub_flag(
+    device: &mut Device,
+    input_dram: &DramTensor<i8, Chip, m![N]>,
+) -> DramTensor<i8, Chip, m![N]> {
+    let input = input_dram.to_dm::<m![1], m![N / 4], m![N % 4]>(&mut device.tdma);
     let mut output = DmTensor::<i8, Chip, m![1], m![N / 4], m![N % 4]>::new();
     for i in 0..2usize {
         let (off, overflow) = (i * 128).overflowing_sub(0);
@@ -85,13 +91,16 @@ pub fn overflowing_sub_flag(device: &mut Device, input_hbm: &HbmTensor<i8, Chip,
         let dst = output.view_mut().tile::<m![N / 4], 128, m![N = 512 #{!} 1024]>(off);
         src.to_dm_view(&mut device.tdma, dst);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
 /// An observable overflow flag from `overflowing_mul` must not be discarded.
 #[device(chip = 1)]
-pub fn overflowing_mul_flag(device: &mut Device, input_hbm: &HbmTensor<i8, Chip, m![N]>) -> HbmTensor<i8, Chip, m![N]> {
-    let input = input_hbm.to_dm::<m![1], m![N / 4], m![N % 4]>(&mut device.tdma);
+pub fn overflowing_mul_flag(
+    device: &mut Device,
+    input_dram: &DramTensor<i8, Chip, m![N]>,
+) -> DramTensor<i8, Chip, m![N]> {
+    let input = input_dram.to_dm::<m![1], m![N / 4], m![N % 4]>(&mut device.tdma);
     let mut output = DmTensor::<i8, Chip, m![1], m![N / 4], m![N % 4]>::new();
     for i in 0..2usize {
         let (off, overflow) = i.overflowing_mul(128);
@@ -100,5 +109,5 @@ pub fn overflowing_mul_flag(device: &mut Device, input_hbm: &HbmTensor<i8, Chip,
         let dst = output.view_mut().tile::<m![N / 4], 128, m![N = 512 #{!} 1024]>(off);
         src.to_dm_view(&mut device.tdma, dst);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }

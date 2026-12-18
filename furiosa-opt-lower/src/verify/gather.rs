@@ -2,13 +2,15 @@
 
 use furiosa_mapping::{FindAxisError, Mapping, MappingExt, SequencerError, SequencerMode, sequence};
 
-use super::indirect::DmPlacement;
+use super::indirect::{
+    DmPlacement, IndexDomainError, IndexPlacement, SpmIndexSourceError, ensure_each_dm_pe_can_read_its_share,
+};
 
 /// What one index entry reads out of a table, and the stride an offset counts in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatherPayload {
     /// The table with the indexed axis removed, padding included.
-    pub payload: Mapping,
+    pub mapping: Mapping,
     /// Source element stride between adjacent indexed-axis positions.
     pub indexed_axis_stride: usize,
 }
@@ -55,6 +57,10 @@ pub enum GatherValidationError {
         output: Box<Mapping>,
         error: Box<SequencerError>,
     },
+    #[error(transparent)]
+    IndexDomain(#[from] IndexDomainError),
+    #[error(transparent)]
+    IndexSource(#[from] SpmIndexSourceError),
 }
 
 /// Derives one entry's payload, retaining the table's padding.
@@ -78,7 +84,7 @@ pub fn gather_payload(table: &Mapping, indexed_axis: &Mapping) -> Result<GatherP
             error,
         })?;
     Ok(GatherPayload {
-        payload: payload.normalize(),
+        mapping: payload.normalize(),
         indexed_axis_stride,
     })
 }
@@ -91,32 +97,36 @@ pub fn validate_gather_payload(
 ) -> Result<GatherPayload, GatherMappingError> {
     let derived = gather_payload(table, indexed_axis)?;
     let declared_normal = declared.clone().normalize();
-    if derived.payload != declared_normal {
+    if derived.mapping != declared_normal {
         return Err(GatherMappingError::PayloadMismatch {
             table: Box::new(table.clone()),
             indexed_axis: Box::new(indexed_axis.clone()),
-            expected: Box::new(derived.payload),
+            expected: Box::new(derived.mapping),
             declared: Box::new(declared_normal),
         });
     }
     Ok(derived)
 }
 
-/// Checks that the output holds the payload once per domain entry.
+/// Checks that the output holds the payload once per entry of the index's domain, and that each
+/// DM PE reads its share of an SPM index from its own cluster.
 pub fn validate_gather_output(
     payload: &Mapping,
-    domain: &Mapping,
+    index: &IndexPlacement,
     output: DmPlacement<'_>,
 ) -> Result<(), GatherValidationError> {
-    let output = output.to_mapping();
+    let domain = index.domain()?;
+    let output_mapping = output.to_mapping();
     let stream = payload.clone().pair(domain.clone()).normalize();
-    sequence(&[&output], &[&stream], SequencerMode::Write).map_err(|error| GatherValidationError::OutputPlacement {
-        payload: Box::new(payload.clone()),
-        domain: Box::new(domain.clone()),
-        output: Box::new(output),
-        error: Box::new(error),
+    sequence(&[&output_mapping], &[&stream], SequencerMode::Write).map_err(|error| {
+        GatherValidationError::OutputPlacement {
+            payload: Box::new(payload.clone()),
+            domain: Box::new(domain),
+            output: Box::new(output_mapping),
+            error: Box::new(error),
+        }
     })?;
-    Ok(())
+    Ok(ensure_each_dm_pe_can_read_its_share(index, output)?)
 }
 
 impl GatherPayload {
@@ -142,18 +152,18 @@ mod tests {
     fn the_payload_is_the_table_without_the_indexed_axis() {
         let result = payload(<m![A, K, D]>::to_value(), <m![K]>::to_value()).unwrap();
 
-        assert_eq!(result.payload, <m![A, D]>::to_value().normalize());
+        assert_eq!(result.mapping, <m![A, D]>::to_value().normalize());
         assert_eq!(result.indexed_axis_stride, D::SIZE);
     }
 
     #[test]
     fn the_payload_keeps_the_tables_padding() {
         let padded_axis = payload(<m![A # 8, K, D]>::to_value(), <m![K]>::to_value()).unwrap();
-        assert_eq!(padded_axis.payload, <m![A # 8, D]>::to_value().normalize());
+        assert_eq!(padded_axis.mapping, <m![A # 8, D]>::to_value().normalize());
         assert_eq!(padded_axis.indexed_axis_stride, D::SIZE);
 
         let pad_only = payload(<m![1 # 64, K, D]>::to_value(), <m![K]>::to_value()).unwrap();
-        assert_eq!(pad_only.payload, <m![1 # 64, D]>::to_value().normalize());
+        assert_eq!(pad_only.mapping, <m![1 # 64, D]>::to_value().normalize());
     }
 
     #[test]
@@ -163,8 +173,8 @@ mod tests {
 
         let checked = validate_gather_payload(&table, &<m![K]>::to_value(), &obvious).unwrap();
 
-        assert_eq!(checked.payload, obvious.normalize());
-        validate_gather_payload(&table, &<m![K]>::to_value(), &checked.payload).unwrap();
+        assert_eq!(checked.mapping, obvious.normalize());
+        validate_gather_payload(&table, &<m![K]>::to_value(), &checked.mapping).unwrap();
     }
 
     #[test]
@@ -184,7 +194,7 @@ mod tests {
     fn accepts_an_indexed_axis_naming_two_consecutive_axes() {
         let result = payload(<m![A, K, D]>::to_value(), <m![A, K]>::to_value()).unwrap();
 
-        assert_eq!(result.payload, <m![D]>::to_value().normalize());
+        assert_eq!(result.mapping, <m![D]>::to_value().normalize());
         assert_eq!(result.indexed_axis_stride, D::SIZE);
     }
 
@@ -192,7 +202,7 @@ mod tests {
     fn indexes_by_one_digit_of_a_table_axis() {
         let result = payload(<m![K, D]>::to_value(), <m![K / 2]>::to_value()).unwrap();
 
-        assert_eq!(result.payload, <m![K % 2, D]>::to_value().normalize());
+        assert_eq!(result.mapping, <m![K % 2, D]>::to_value().normalize());
         assert_eq!(result.indexed_axis_stride, <m![K % 2, D]>::SIZE);
     }
 
@@ -227,7 +237,7 @@ mod tests {
     fn gather_output_accepts_a_permutation() {
         validate_gather_output(
             &<m![D]>::to_value(),
-            &<m![V0, V1]>::to_value(),
+            &IndexPlacement::DramByteOffsets(<m![V0, V1]>::to_value()),
             DmPlacement {
                 cluster: &<m![V1]>::to_value(),
                 slice: &<m![V0]>::to_value(),
@@ -242,7 +252,7 @@ mod tests {
         assert!(matches!(
             validate_gather_output(
                 &<m![D]>::to_value(),
-                &<m![V0, V1]>::to_value(),
+                &IndexPlacement::DramByteOffsets(<m![V0, V1]>::to_value()),
                 DmPlacement {
                     cluster: &<m![1]>::to_value(),
                     slice: &<m![V0]>::to_value(),

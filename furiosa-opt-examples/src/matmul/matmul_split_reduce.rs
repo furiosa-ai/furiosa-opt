@@ -37,16 +37,16 @@ fn narrow_split_contractions(
         .vector_init()
         .vector_intra_slice_unzip::<I, m![A / 4 % 16]>()
         .vector_clip_zip(ClipBinaryOpI32::AddFxp)
+        .vector_cast::<i8, m![A % 4 # 8 # 32]>()
         .vector_final()
-        .cast::<i8, m![A % 4 # 8 # 32]>()
         .commit_trim::<m![A % 4 # 8]>()
         .commit()
 }
 
 fn contraction_tile(
     device: &mut Device,
-    lhs: &HbmTensor<i8, m![1], m![A, B]>,
-    rhs: &HbmTensor<i8, m![1], m![B]>,
+    lhs: &DramTensor<i8, m![1], m![A, B]>,
+    rhs: &DramTensor<i8, m![1], m![B]>,
     tile: usize,
 ) -> Accumulator {
     let lhs = lhs
@@ -86,9 +86,9 @@ fn contraction_tile(
 #[device(chip = 1)]
 pub fn matmul_with_split_reduce(
     device: &mut Device,
-    lhs: &HbmTensor<i8, m![1], m![A, B]>,
-    rhs: &HbmTensor<i8, m![1], m![B]>,
-) -> HbmTensor<i8, m![1], m![A]> {
+    lhs: &DramTensor<i8, m![1], m![A, B]>,
+    rhs: &DramTensor<i8, m![1], m![B]>,
+) -> DramTensor<i8, m![1], m![A]> {
     let partial0 = contraction_tile(device, lhs, rhs, 0);
     let partial1 = contraction_tile(device, lhs, rhs, 1);
     let sum01 = add_split_contractions(device, &partial0, &partial1);
@@ -97,7 +97,7 @@ pub fn matmul_with_split_reduce(
     let partial3 = contraction_tile(device, lhs, rhs, 3);
     let output = narrow_split_contractions(device, &sum012, &partial3);
 
-    let mut out = HbmTensor::<i8, m![1], m![A]>::new();
-    output.view().to_hbm_view(&mut device.tdma, out.view_mut());
+    let mut out = DramTensor::<i8, m![1], m![A]>::new();
+    output.view().to_dram_view(&mut device.tdma, out.view_mut());
     out
 }

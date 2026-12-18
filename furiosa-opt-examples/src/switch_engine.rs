@@ -20,8 +20,8 @@ type OutSlice = m![A, Y];
 #[device(chip = 1)]
 pub fn custom_broadcast(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A, B, V]>,
-) -> HbmTensor<bf16, Chip, m![A, Y, B, V]> {
+    input: &DramTensor<bf16, Chip, m![A, B, V]>,
+) -> DramTensor<bf16, Chip, m![A, Y, B, V]> {
     let dm: DmTensor<bf16, Chip, Cluster, Slice, m![B, V]> = input.to_dm::<Cluster, Slice, m![B, V]>(&mut device.tdma);
 
     let result: DmTensor<bf16, Chip, Cluster, OutSlice, m![B, V]> = device
@@ -33,16 +33,16 @@ pub fn custom_broadcast(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![A, Y, B, V]>(&mut device.tdma)
+    result.to_dram::<m![A, Y, B, V]>(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn custom_broadcast_twice(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A, B, V]>,
+    input: &DramTensor<bf16, Chip, m![A, B, V]>,
 ) -> (
-    HbmTensor<bf16, Chip, m![A, Y, B, V]>,
-    HbmTensor<bf16, Chip, m![A, Y, B, V]>,
+    DramTensor<bf16, Chip, m![A, Y, B, V]>,
+    DramTensor<bf16, Chip, m![A, Y, B, V]>,
 ) {
     let dm: DmTensor<bf16, Chip, Cluster, Slice, m![B, V]> = input.to_dm::<Cluster, Slice, m![B, V]>(&mut device.tdma);
     let output0: DmTensor<bf16, Chip, Cluster, OutSlice, m![B, V]> = device
@@ -61,8 +61,8 @@ pub fn custom_broadcast_twice(
         .collect::<m![B], m![V]>()
         .commit_trim::<m![V]>()
         .commit();
-    let output0 = output0.to_hbm::<m![A, Y, B, V]>(&mut device.tdma);
-    let output1 = output1.to_hbm::<m![A, Y, B, V]>(&mut device.tdma);
+    let output0 = output0.to_dram::<m![A, Y, B, V]>(&mut device.tdma);
+    let output1 = output1.to_dram::<m![A, Y, B, V]>(&mut device.tdma);
     (output0, output1)
 }
 
@@ -73,8 +73,8 @@ axes![A2 = 128, Y2 = 2];
 #[device(chip = 1)]
 pub fn custom_broadcast_ring2(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A2, B, V]>,
-) -> HbmTensor<bf16, Chip, m![A2, Y2, B, V]> {
+    input: &DramTensor<bf16, Chip, m![A2, B, V]>,
+) -> DramTensor<bf16, Chip, m![A2, Y2, B, V]> {
     let dm: DmTensor<bf16, Chip, Cluster, m![A2, 1 # 2], m![B, V]> =
         input.to_dm::<Cluster, m![A2, 1 # 2], m![B, V]>(&mut device.tdma);
 
@@ -87,7 +87,7 @@ pub fn custom_broadcast_ring2(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![A2, Y2, B, V]>(&mut device.tdma)
+    result.to_dram::<m![A2, Y2, B, V]>(&mut device.tdma)
 }
 
 // ── custom_broadcast_ring8 ──────────────────────────────────────────────────────────
@@ -97,8 +97,8 @@ axes![A8 = 32, Y8 = 8];
 #[device(chip = 1)]
 pub fn custom_broadcast_ring8(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A8, B, V]>,
-) -> HbmTensor<bf16, Chip, m![A8, Y8, B, V]> {
+    input: &DramTensor<bf16, Chip, m![A8, B, V]>,
+) -> DramTensor<bf16, Chip, m![A8, Y8, B, V]> {
     let dm: DmTensor<bf16, Chip, Cluster, m![A8, 1 # 8], m![B, V]> =
         input.to_dm::<Cluster, m![A8, 1 # 8], m![B, V]>(&mut device.tdma);
 
@@ -111,7 +111,7 @@ pub fn custom_broadcast_ring8(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![A8, Y8, B, V]>(&mut device.tdma)
+    result.to_dram::<m![A8, Y8, B, V]>(&mut device.tdma)
 }
 
 // ── custom_broadcast_multi (ring 16) ────────────────────────────────────────────────
@@ -122,8 +122,8 @@ axes![Am = 16, Ym = 4, Zm = 4];
 #[device(chip = 1)]
 pub fn custom_broadcast_multi(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![Am, B, V]>,
-) -> HbmTensor<bf16, Chip, m![Am, Ym, Zm, B, V]> {
+    input: &DramTensor<bf16, Chip, m![Am, B, V]>,
+) -> DramTensor<bf16, Chip, m![Am, Ym, Zm, B, V]> {
     let dm: DmTensor<bf16, Chip, Cluster, m![Am, 1 # 4, 1 # 4], m![B, V]> =
         input.to_dm::<Cluster, m![Am, 1 # 4, 1 # 4], m![B, V]>(&mut device.tdma);
 
@@ -136,7 +136,7 @@ pub fn custom_broadcast_multi(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![Am, Ym, Zm, B, V]>(&mut device.tdma)
+    result.to_dram::<m![Am, Ym, Zm, B, V]>(&mut device.tdma)
 }
 
 // ── custom_broadcast_moved_axis (multi-bit bitmap) ──────────────────────────────────
@@ -149,8 +149,8 @@ axes![P = 64, Q = 4, Yt = 4];
 #[device(chip = 1)]
 pub fn custom_broadcast_moved_axis(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![P, Q, B, V]>,
-) -> HbmTensor<bf16, Chip, m![P, Yt, B, Q, V]> {
+    input: &DramTensor<bf16, Chip, m![P, Q, B, V]>,
+) -> DramTensor<bf16, Chip, m![P, Yt, B, Q, V]> {
     let dm: DmTensor<bf16, Chip, Cluster, m![P, Q], m![B, V]> =
         input.to_dm::<Cluster, m![P, Q], m![B, V]>(&mut device.tdma);
 
@@ -163,7 +163,7 @@ pub fn custom_broadcast_moved_axis(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![P, Yt, B, Q, V]>(&mut device.tdma)
+    result.to_dram::<m![P, Yt, B, Q, V]>(&mut device.tdma)
 }
 
 // ── custom_broadcast_transpose (relocation) ─────────────────────────────────────────
@@ -174,8 +174,8 @@ axes![Pt = 32, Qt = 8];
 #[device(chip = 1)]
 pub fn custom_broadcast_transpose(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![Pt, Qt, B, V]>,
-) -> HbmTensor<bf16, Chip, m![Qt, Pt, B, V]> {
+    input: &DramTensor<bf16, Chip, m![Pt, Qt, B, V]>,
+) -> DramTensor<bf16, Chip, m![Qt, Pt, B, V]> {
     let dm: DmTensor<bf16, Chip, Cluster, m![Pt, Qt], m![B, V]> =
         input.to_dm::<Cluster, m![Pt, Qt], m![B, V]>(&mut device.tdma);
 
@@ -188,7 +188,7 @@ pub fn custom_broadcast_transpose(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![Qt, Pt, B, V]>(&mut device.tdma)
+    result.to_dram::<m![Qt, Pt, B, V]>(&mut device.tdma)
 }
 
 // ── custom_broadcast_split_tile (ring 256) ──────────────────────────────────────────
@@ -200,8 +200,8 @@ axes![Ps = 64, Ls = 4];
 #[device(chip = 1)]
 pub fn custom_broadcast_split_tile(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![Ps, B, V]>,
-) -> HbmTensor<bf16, Chip, m![Ls / 2, Ps, Ls % 2, B, V]> {
+    input: &DramTensor<bf16, Chip, m![Ps, B, V]>,
+) -> DramTensor<bf16, Chip, m![Ls / 2, Ps, Ls % 2, B, V]> {
     let dm: DmTensor<bf16, Chip, Cluster, m![1 # 2, Ps, 1 # 2], m![B, V]> =
         input.to_dm::<Cluster, m![1 # 2, Ps, 1 # 2], m![B, V]>(&mut device.tdma);
 
@@ -214,5 +214,5 @@ pub fn custom_broadcast_split_tile(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![Ls / 2, Ps, Ls % 2, B, V]>(&mut device.tdma)
+    result.to_dram::<m![Ls / 2, Ps, Ls % 2, B, V]>(&mut device.tdma)
 }

@@ -32,8 +32,8 @@ fn ng_to_vrf<Slice: M>(
 /// parallelized.
 fn qk_scaled(
     device: &mut Device,
-    q: &HbmTensor<bf16, Chip, m![N, G, D]>,
-    k: &HbmTensor<bf16, Chip, m![T, N, D]>,
+    q: &DramTensor<bf16, Chip, m![N, G, D]>,
+    k: &DramTensor<bf16, Chip, m![T, N, D]>,
 ) -> DmTensor<bf16, Chip, Cluster, Slice, m![N, G, T]> {
     type SliceQK = m![T / 8, 1 # 4];
 
@@ -60,8 +60,8 @@ fn qk_scaled(
         .vector_narrow_split::<m![N, G, T / 4 % 2], m![T % 4]>()
         .vector_fp_div(SQRT_HEAD_DIM)
         .vector_widen_concat::<m![N, G], m![T % 8]>()
+        .vector_cast::<bf16, m![T % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![T % 8 # 16]>()
         .commit_trim::<m![T % 8]>()
         .commit();
 
@@ -102,7 +102,7 @@ fn masked_exp(
     device: &mut Device,
     qk: &DmTensor<bf16, Chip, Cluster, Slice, m![N, G, T]>,
     max_vrf: &VrfTensor<f32, Chip, Cluster, Slice, m![N, G]>,
-    mask: &HbmTensor<f32, Chip, m![T]>,
+    mask: &DramTensor<f32, Chip, m![T]>,
 ) -> DmTensor<f32, Chip, Cluster, Slice, m![N, G, T]> {
     let exp: DmTensor<f32, Chip, Cluster, Slice, m![N, G, T]> = device
         .main
@@ -113,7 +113,7 @@ fn masked_exp(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![N, G, T / 4], m![T % 4]>()
-        .vector_fp_binary(FpBinaryOp::SubF, max_vrf)
+        .vector_fp_binary(FpBinaryOp::SubF, max_vrf.view())
         .vector_fp_unary(FpUnaryOp::Exp)
         .vector_widen_concat::<m![N, G, T / 8], m![T % 8]>()
         .vector_final()
@@ -135,7 +135,7 @@ fn masked_exp(
         .collect::<m![N, G, T / 8], m![T % 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_clip(ClipBinaryOpF32::Min, &mask_vrf)
+        .vector_clip(ClipBinaryOpF32::Min, mask_vrf.view())
         .vector_final()
         .commit_trim::<m![T % 8]>()
         .commit()
@@ -167,7 +167,7 @@ fn row_sum(
 fn weighted_sum(
     device: &mut Device,
     masked_exp: &DmTensor<f32, Chip, Cluster, Slice, m![N, G, T]>,
-    v: &HbmTensor<bf16, Chip, m![T, N, D]>,
+    v: &DramTensor<bf16, Chip, m![T, N, D]>,
 ) -> DmTensor<bf16, Chip, Cluster, Slice, m![N, G, D]> {
     type SliceQV = m![N, T / 16];
 
@@ -176,7 +176,9 @@ fn weighted_sum(
         .begin(masked_exp.view())
         .fetch::<m![N, G, T / 8], m![T % 8]>()
         .collect::<m![N, G, T / 8], m![T % 8]>()
-        .cast::<bf16, m![T % 8 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![T % 8 # 16]>()
+        .vector_final()
         .commit_trim::<m![T % 8]>()
         .commit();
     let weight: DmTensor<bf16, Chip, Cluster, SliceQV, m![G, T % 16]> = weight.to_dm(&mut device.tdma);
@@ -206,7 +208,9 @@ fn weighted_sum(
         .contract_packet::<m![1]>()
         .contract_time::<m![G, D / 8]>()
         .contract_lane::<m![G, D / 8], m![D % 8]>(LaneMode::Interleaved)
-        .cast::<bf16, m![D % 8 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![D % 8 # 16]>()
+        .vector_final()
         .commit_trim::<m![D % 8]>()
         .commit();
     let weighted_sum: DmTensor<bf16, Chip, Cluster, m![N, 1 # 32], m![G, D]> = device
@@ -217,8 +221,8 @@ fn weighted_sum(
         .collect::<m![G, D / 8], m![D % 8]>()
         .vector_init()
         .vector_inter_slice_reduce::<m![N, 1 # 32], m![G, D / 8]>(InterSliceReduceOpF32::Add)
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit();
 
@@ -230,13 +234,13 @@ fn weighted_sum(
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn forward_first(
     device: &mut Device,
-    q: &HbmTensor<bf16, Chip, m![N, G, D]>,
-    k: &HbmTensor<bf16, Chip, m![T, N, D]>,
-    v: &HbmTensor<bf16, Chip, m![T, N, D]>,
-    mask: &HbmTensor<f32, Chip, m![T]>,
-    max_hbm: &mut HbmTensor<f32, Chip, m![N, G]>,
-    sum_hbm: &mut HbmTensor<f32, Chip, m![N, G]>,
-    out_hbm: &mut HbmTensor<bf16, Chip, m![N, G, D]>,
+    q: &DramTensor<bf16, Chip, m![N, G, D]>,
+    k: &DramTensor<bf16, Chip, m![T, N, D]>,
+    v: &DramTensor<bf16, Chip, m![T, N, D]>,
+    mask: &DramTensor<f32, Chip, m![T]>,
+    max_dram: &mut DramTensor<f32, Chip, m![N, G]>,
+    sum_dram: &mut DramTensor<f32, Chip, m![N, G]>,
+    out_dram: &mut DramTensor<bf16, Chip, m![N, G, D]>,
 ) {
     let qk = qk_scaled(device, q, k);
     let max = row_max(device, &qk);
@@ -246,30 +250,30 @@ pub(crate) fn forward_first(
     let sum = row_sum(device, &exp);
     let result = weighted_sum(device, &exp, v);
 
-    max.view().to_hbm_view(&mut device.tdma, max_hbm.view_mut());
-    sum.view().to_hbm_view(&mut device.tdma, sum_hbm.view_mut());
-    result.view().to_hbm_view(&mut device.tdma, out_hbm.view_mut());
+    max.view().to_dram_view(&mut device.tdma, max_dram.view_mut());
+    sum.view().to_dram_view(&mut device.tdma, sum_dram.view_mut());
+    result.view().to_dram_view(&mut device.tdma, out_dram.view_mut());
 }
 
 /// Attention over a subsequent key/value block, folding its contribution into
-/// the running (online-softmax) max, sum and output stored in HBM.
+/// the running (online-softmax) max, sum and output stored in DRAM.
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn forward(
     device: &mut Device,
-    q: &HbmTensor<bf16, Chip, m![N, G, D]>,
-    k: &HbmTensor<bf16, Chip, m![T, N, D]>,
-    v: &HbmTensor<bf16, Chip, m![T, N, D]>,
-    mask: &HbmTensor<f32, Chip, m![T]>,
-    max_hbm: &mut HbmTensor<f32, Chip, m![N, G]>,
-    sum_hbm: &mut HbmTensor<f32, Chip, m![N, G]>,
-    out_hbm: &mut HbmTensor<bf16, Chip, m![N, G, D]>,
+    q: &DramTensor<bf16, Chip, m![N, G, D]>,
+    k: &DramTensor<bf16, Chip, m![T, N, D]>,
+    v: &DramTensor<bf16, Chip, m![T, N, D]>,
+    mask: &DramTensor<f32, Chip, m![T]>,
+    max_dram: &mut DramTensor<f32, Chip, m![N, G]>,
+    sum_dram: &mut DramTensor<f32, Chip, m![N, G]>,
+    out_dram: &mut DramTensor<bf16, Chip, m![N, G, D]>,
 ) {
     let qk = qk_scaled(device, q, k);
     let max = row_max(device, &qk);
 
     // Combine this block's max with the running max, and derive the rescale
     // factor `alpha = exp(old_max - new_max)` for the accumulated sum/output.
-    let old_max: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = max_hbm.to_dm(&mut device.tdma);
+    let old_max: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = max_dram.to_dm(&mut device.tdma);
     let old_max_vrf = ng_to_vrf(device, &old_max);
 
     let max: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = device
@@ -279,12 +283,12 @@ pub(crate) fn forward(
         .collect::<m![N / 4], m![N % 4, G]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_clip(ClipBinaryOpF32::Max, &old_max_vrf)
+        .vector_clip(ClipBinaryOpF32::Max, old_max_vrf.view())
         .vector_final()
         .commit_trim::<m![N % 4, G]>()
         .commit();
 
-    max.view().to_hbm_view(&mut device.tdma, max_hbm.view_mut());
+    max.view().to_dram_view(&mut device.tdma, max_dram.view_mut());
 
     let alpha: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = device
         .main
@@ -294,7 +298,7 @@ pub(crate) fn forward(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![N / 2], m![N % 2, G]>()
-        .vector_fp_binary_with_mode(FpBinaryOp::SubF, BinaryArgMode::Mode10, &old_max_vrf)
+        .vector_fp_binary_with_mode(FpBinaryOp::SubF, BinaryArgMode::Mode10, old_max_vrf.view())
         .vector_fp_unary(FpUnaryOp::Exp)
         .vector_widen_concat::<m![N / 4], m![N % 4, G]>()
         .vector_final()
@@ -308,7 +312,7 @@ pub(crate) fn forward(
     let expsum_vrf = ng_to_vrf(device, &expsum);
 
     // sum = old_sum * alpha + expsum
-    let sum: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = sum_hbm.to_dm(&mut device.tdma);
+    let sum: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = sum_dram.to_dm(&mut device.tdma);
     let sum: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = device
         .main
         .begin(sum.view())
@@ -317,26 +321,19 @@ pub(crate) fn forward(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![N / 2], m![N % 2, G]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &alpha_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), alpha_vrf.view())
         .vector_widen_concat::<m![N / 4], m![N % 4, G]>()
-        .vector_clip(ClipBinaryOpF32::Add, &expsum_vrf)
+        .vector_clip(ClipBinaryOpF32::Add, expsum_vrf.view())
         .vector_final()
         .commit_trim::<m![N % 4, G]>()
         .commit();
 
-    sum.view().to_hbm_view(&mut device.tdma, sum_hbm.view_mut());
+    sum.view().to_dram_view(&mut device.tdma, sum_dram.view_mut());
 
     let result = weighted_sum(device, &exp, v);
-    let result_vrf: VrfTensor<f32, Chip, Cluster, Slice, m![N, G, D]> = device
-        .sub
-        .begin(result.view())
-        .fetch::<m![N, G, D / 16], m![D % 16]>()
-        .fetch_cast::<f32>()
-        .collect::<m![N, G, D / 8], m![D % 8]>()
-        .to_vrf();
 
     // out = old_out * alpha + result
-    let out: DmTensor<bf16, Chip, Cluster, Slice, m![N, G, D]> = out_hbm.to_dm(&mut device.tdma);
+    let out: DmTensor<bf16, Chip, Cluster, Slice, m![N, G, D]> = out_dram.to_dm(&mut device.tdma);
     let out: DmTensor<bf16, Chip, Cluster, Slice, m![N, G, D]> = device
         .main
         .begin(out.view())
@@ -346,12 +343,20 @@ pub(crate) fn forward(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![N, G, D / 4], m![D % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &alpha_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), alpha_vrf.view())
         .vector_widen_concat::<m![N, G, D / 8], m![D % 8]>()
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit();
+    // The result fills VRF, so its load follows the last reader of alpha.
+    let result_vrf: VrfTensor<f32, Chip, Cluster, Slice, m![N, G, D]> = device
+        .sub
+        .begin(result.view())
+        .fetch::<m![N, G, D / 16], m![D % 16]>()
+        .fetch_cast::<f32>()
+        .collect::<m![N, G, D / 8], m![D % 8]>()
+        .to_vrf();
     let out: DmTensor<bf16, Chip, Cluster, Slice, m![N, G, D]> = device
         .main
         .begin(out.view())
@@ -360,13 +365,13 @@ pub(crate) fn forward(
         .collect::<m![N, G, D / 8], m![D % 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_clip(ClipBinaryOpF32::Add, &result_vrf)
+        .vector_clip(ClipBinaryOpF32::Add, result_vrf.view())
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit();
 
-    out.view().to_hbm_view(&mut device.tdma, out_hbm.view_mut());
+    out.view().to_dram_view(&mut device.tdma, out_dram.view_mut());
 }
 
 /// Normalize the accumulated attention output by the running softmax sum. Called from the
@@ -375,9 +380,9 @@ pub(crate) fn forward(
 pub(crate) fn norm<Slice: M>(
     device: &mut Device,
     input: &DmTensor<bf16, Chip, Cluster, Slice, m![N, G, D]>,
-    sum_hbm: &HbmTensor<f32, Chip, m![N, G]>,
+    sum_dram: &DramTensor<f32, Chip, m![N, G]>,
 ) -> DmTensor<bf16, Chip, Cluster, Slice, m![N, G, D]> {
-    let sum: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = sum_hbm.to_dm(&mut device.tdma);
+    let sum: DmTensor<f32, Chip, Cluster, Slice, m![N, G]> = sum_dram.to_dm(&mut device.tdma);
     let sum_vrf = ng_to_vrf(device, &sum);
 
     device
@@ -389,10 +394,10 @@ pub(crate) fn norm<Slice: M>(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![N, G, D / 4], m![D % 4]>()
-        .vector_fp_div(&sum_vrf)
+        .vector_fp_div(sum_vrf.view())
         .vector_widen_concat::<m![N, G, D / 8], m![D % 8]>()
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit()
 }

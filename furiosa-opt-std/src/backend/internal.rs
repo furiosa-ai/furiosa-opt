@@ -11,8 +11,8 @@ use super::indirect::IndexUnit;
 use crate::Error;
 use crate::cast::{ContractionAccumulator, ContractionCast};
 use crate::runtime::{
-    DeviceOutput, DeviceSend, HbmBufferSlice, HbmBufferSliceMut, HostBuffer, HostBufferSlice, HostBufferSliceMut, Kind,
-    Launched, Placement, Submitted, Topology, Usage,
+    DeviceOutput, DeviceSend, DramBufferSlice, DramBufferSliceMut, HostBuffer, HostBufferSlice, HostBufferSliceMut,
+    Kind, Launched, Placement, Submitted, Topology, Usage,
 };
 use crate::scalar::{MaterializableScalar, Scalar};
 use crate::tensor::memory::{DmAllocError, DmTensor};
@@ -33,6 +33,10 @@ pub trait Allocation: Debug + Send + Sync + Sized {
 
     /// Another owner of `bytes` of every chip's range, sharing them without a copy.
     fn alias(&self, bytes: impl RangeBounds<usize>) -> Result<Self, Error>;
+
+    /// Another owner of these bytes and `next`'s, when `next` starts where these end in the same
+    /// allocation; `None` otherwise.
+    fn join(&self, next: &Self) -> Option<Self>;
 
     /// Resolves once the device work submitted before this call that writes these bytes ended.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send + use<Self>;
@@ -69,19 +73,21 @@ pub trait Runtime: Sized + 'static {
     /// [`Kind::DramShared`] for memory another chip's device code writes, [`Kind::Dram`] otherwise.
     fn alloc(device: &Self::Device, kind: Kind, bytes: usize) -> Result<Self::Buffer, Error>;
 
+    /// Whether `device` placed `buffer`; a launch or copy on `device` refuses any other.
+    fn owns(device: &Self::Device, buffer: &Self::Buffer) -> bool;
+
     /// Copies a batch in one runtime write, each host's bytes chip after chip in rank order;
     /// the caller checked every length, and foreign buffers are refused by the backend.
     fn write<'a>(
         device: &Self::Device,
-        pairs: Vec<(HostBufferSlice<'a>, HbmBufferSliceMut<'a, Self>)>,
+        pairs: Vec<(HostBufferSlice<'a>, DramBufferSliceMut<'a, Self>)>,
     ) -> impl Future<Output = Result<(), Error>>;
 
-    /// Copies `from` into `host`, chip after chip in rank order; the caller checked that `host`
-    /// holds exactly those bytes.
-    fn read(
+    /// Copies a batch in one runtime read, into each host's bytes chip after chip in rank order;
+    /// the caller checked every length, and foreign buffers are refused by the backend.
+    fn read<'a>(
         device: &Self::Device,
-        from: HbmBufferSlice<'_, Self>,
-        host: HostBufferSliceMut<'_>,
+        pairs: Vec<(DramBufferSlice<'a, Self>, HostBufferSliceMut<'a>)>,
     ) -> impl Future<Output = Result<(), Error>>;
 
     /// Resolves once every launch and transfer submitted on `device` before this call ended; the
@@ -147,6 +153,16 @@ pub trait Backend: Runtime {
     /// constructor.
     fn zeroed<D: Scalar>(mapping: &Mapping) -> Self::Storage<D>;
 
+    /// Reads an SPM element at a physical storage offset.
+    fn spm_local_load<D: Scalar + crate::scalar::RuntimeScalar>(storage: &Self::Storage<D>, index: usize) -> D;
+
+    /// Writes an SPM element at a physical storage offset.
+    fn spm_local_store<D: Scalar + crate::scalar::RuntimeScalar>(
+        storage: &mut Self::Storage<D>,
+        index: usize,
+        value: D,
+    );
+
     /// A runtime-owned DM tensor on `group` (see
     /// [`crate::tensor::memory::DmTensor::alloc`]). `Npu` takes a resident SRAM allocation the
     /// tensor owns; the host-side backends hold bytes.
@@ -159,10 +175,10 @@ pub trait Backend: Runtime {
     fn into_vec<D: MaterializableScalar>(storage: Self::Storage<D>, mapping: &Mapping) -> Vec<D>;
 
     /// Serialize the storage to its dense physical device byte image (`mapping`-order, packed on
-    /// `D::BITS`): the exact bytes that sit in HBM / DM, half the logical length for a 4-bit `D`. The
+    /// `D::BITS`): the exact bytes that sit in DRAM / DM, half the logical length for a 4-bit `D`. The
     /// default decodes to a logical `Vec<D>` and re-packs via [`Scalar::to_buf`]; a backend whose
     /// storage already IS the packed image (Cpu / Npu's [`crate::storage::BufStorage`]) overrides this to move the
-    /// internal bytes out directly. Backs [`crate::tensor::memory::HbmTensor::to_buf`].
+    /// internal bytes out directly. Backs [`crate::tensor::memory::DramTensor::to_buf`].
     fn into_buf<D: MaterializableScalar>(storage: Self::Storage<D>, mapping: &Mapping) -> Vec<u8> {
         D::to_buf(&Self::into_vec(storage, mapping))
     }
@@ -186,7 +202,7 @@ pub trait Backend: Runtime {
     /// Element-wise zip of three same-layout tensors to a new scalar, the ternary peer of
     /// [`Self::map`] (1-ary) and [`Self::zip_with`] (2-ary). The result is defined only where all
     /// three inputs are. The VE engine uses it for branch-conditional combine: it passes the
-    /// execution-id `tag` as the third operand and resolves the slot's `TagGuard`/select inside the closure,
+    /// tag tensor as the third operand and resolves the slot's `TagGuard`/select inside the closure,
     /// so the backend stays free of VE concepts.
     fn zip3_with<D: MaterializableScalar, D2: MaterializableScalar, D3: MaterializableScalar, D4: Scalar>(
         a: &Self::Storage<D>,
@@ -306,6 +322,9 @@ pub trait Backend: Runtime {
     /// (merge/split) preserves wire order and is valid; a permutation (e.g. `m![A, B]` → `m![B, A]`)
     /// does NOT and must use `transpose`. This method itself only guarantees memory safety.
     fn reshape<D: Scalar, Src: M, Dst: M>(src: &Self::Storage<D>) -> Self::Storage<D>;
+
+    /// `storage`'s bytes read as `D2` cells, for a view of the same bytes as another scalar.
+    fn reinterpret<D: Scalar, D2: Scalar>(storage: &Self::Storage<D>) -> &Self::Storage<D2>;
 
     /// Relabels `storage` from `src_map` to `dst_map` (`Tensor::transmute`). Unlike `reshape`, the two
     /// maps may differ in size: the vector engine relabels a padded read down to its compact slot

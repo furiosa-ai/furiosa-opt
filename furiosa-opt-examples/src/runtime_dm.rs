@@ -7,16 +7,16 @@ axes![S = 64, E = 8, P = 16448];
 
 type Chip = m![1];
 type Dm = DmTensor<i32, Chip, m![1], m![S], m![E]>;
-type Hbm = HbmTensor<i32, Chip, m![S, E]>;
+type Dram = DramTensor<i32, Chip, m![S, E]>;
 
 #[device(chip = 1, pe = 1)]
-pub fn stage(ctx: &mut Device, input: &Hbm, output: &mut Dm) {
+pub fn stage(ctx: &mut Device, input: &Dram, output: &mut Dm) {
     input.view().to_dm_view(&mut ctx.tdma, output.view_mut());
 }
 
 #[device(chip = 1, pe = 1)]
-pub fn readback(ctx: &mut Device, input: &Dm) -> Hbm {
-    input.to_hbm(&mut ctx.tdma)
+pub fn readback(ctx: &mut Device, input: &Dm) -> Dram {
+    input.to_dram(&mut ctx.tdma)
 }
 
 #[device(chip = 1, pe = 1)]
@@ -35,27 +35,27 @@ pub fn increment(ctx: &mut Device, input: &Dm, output: &mut Dm) {
 }
 
 type PageDm = DmTensor<i32, Chip, m![1], m![S], m![P]>;
-type PageHbm = HbmTensor<i32, Chip, m![S, P]>;
+type PageDram = DramTensor<i32, Chip, m![S, P]>;
 
 #[device(chip = 1, pe = 1)]
-pub fn stage_pages(ctx: &mut Device, input: &PageHbm, output: &mut PageDm) {
+pub fn stage_pages(ctx: &mut Device, input: &PageDram, output: &mut PageDm) {
     input.view().to_dm_view(&mut ctx.tdma, output.view_mut());
 }
 
 #[device(chip = 1, pe = 1)]
-pub fn read_pages(ctx: &mut Device, input: &PageDm) -> PageHbm {
-    input.to_hbm(&mut ctx.tdma)
+pub fn read_pages(ctx: &mut Device, input: &PageDm) -> PageDram {
+    input.to_dram(&mut ctx.tdma)
 }
 
 #[device(chip = 1, pe = 1)]
-pub fn loop_read(ctx: &mut Device, input: &Dm, output: &mut Hbm) {
+pub fn loop_read(ctx: &mut Device, input: &Dm, output: &mut Dram) {
     for _ in 0..2 {
-        input.view().to_hbm_view(&mut ctx.tdma, output.view_mut());
+        input.view().to_dram_view(&mut ctx.tdma, output.view_mut());
     }
 }
 
 #[device(chip = 1, pe = 1)]
-pub fn conditional_write(ctx: &mut Device, input: &Hbm, output: &mut Dm) {
+pub fn conditional_write(ctx: &mut Device, input: &Dram, output: &mut Dm) {
     for i in 0..2 {
         if i == 1 {
             input.view().to_dm_view(&mut ctx.tdma, output.view_mut());
@@ -64,12 +64,12 @@ pub fn conditional_write(ctx: &mut Device, input: &Hbm, output: &mut Dm) {
 }
 
 #[device(chip = 1, pe = 1)]
-pub fn borrowed_dm_to_hbm(
+pub fn borrowed_dm_to_dram(
     ctx: &mut Device,
     input: &Dm,
     output: &mut Dm,
-) -> (HbmTensor<i32, Chip, m![S, E]>, HbmTensor<i32, Chip, m![S, E]>) {
-    (input.to_hbm(&mut ctx.tdma), output.to_hbm(&mut ctx.tdma))
+) -> (DramTensor<i32, Chip, m![S, E]>, DramTensor<i32, Chip, m![S, E]>) {
+    (input.to_dram(&mut ctx.tdma), output.to_dram(&mut ctx.tdma))
 }
 
 axes![A = 8, B = 8, C = 8, F = 32, G = 8, H = 128];
@@ -78,7 +78,7 @@ axes![A = 8, B = 8, C = 8, F = 32, G = 8, H = 128];
 #[device(chip = 1)]
 pub fn transpose_slices(
     ctx: &mut Device,
-    input: &HbmTensor<i8, Chip, m![A, F, C, B, G, H]>,
+    input: &DramTensor<i8, Chip, m![A, F, C, B, G, H]>,
     output: &mut DmTensor<i8, Chip, m![B / 4], m![B % 4, A, C], m![G, F, H]>,
 ) {
     let staged: DmTensor<i8, Chip, m![A / 4], m![A % 4, F / 2, C / 2], m![B, G, C % 2, F % 2, H]> =

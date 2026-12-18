@@ -10,7 +10,7 @@ use crate::backend::indirect::IndexUnit;
 use crate::backend::{Runtime, internal};
 use crate::cast::{ContractionAccumulator, ContractionCast};
 use crate::runtime::{
-    Access, DeviceOutput, DeviceSend, HbmBufferSlice, HbmBufferSliceMut, HostBuffer, HostBufferSlice,
+    Access, Bind, DeviceOutput, DeviceSend, DramBufferSlice, DramBufferSliceMut, HostBuffer, HostBufferSlice,
     HostBufferSliceMut, Launched, Placement, Submitted, Topology, Usage, launch_memory,
 };
 
@@ -83,9 +83,13 @@ impl Runtime for Cpu {
         Ok(Buffer::alloc(&device.allocator, kind, bytes)?)
     }
 
+    fn owns(device: &Host, buffer: &Buffer) -> bool {
+        buffer.check_device(&device.allocator).is_ok()
+    }
+
     async fn write<'a>(
         device: &Host,
-        pairs: Vec<(HostBufferSlice<'a>, HbmBufferSliceMut<'a, Self>)>,
+        pairs: Vec<(HostBufferSlice<'a>, DramBufferSliceMut<'a, Self>)>,
     ) -> Result<(), Error> {
         for (_, to) in &pairs {
             to.buffer.check_device(&device.allocator)?;
@@ -96,9 +100,16 @@ impl Runtime for Cpu {
         Ok(())
     }
 
-    async fn read(device: &Host, from: HbmBufferSlice<'_, Self>, host: HostBufferSliceMut<'_>) -> Result<(), Error> {
-        from.buffer.check_device(&device.allocator)?;
-        host.0.into_bytes().copy_from_slice(&from.buffer.load(&from.region));
+    async fn read<'a>(
+        device: &Host,
+        pairs: Vec<(DramBufferSlice<'a, Self>, HostBufferSliceMut<'a>)>,
+    ) -> Result<(), Error> {
+        for (from, _) in &pairs {
+            from.buffer.check_device(&device.allocator)?;
+        }
+        for (from, host) in pairs {
+            host.0.into_bytes().copy_from_slice(&from.buffer.load(&from.region));
+        }
         Ok(())
     }
 
@@ -124,28 +135,21 @@ impl Runtime for Cpu {
     ) -> Submitted<Launched<()>> {
         Submitted::launched((|| {
             let allocator = &device.pdma.device().allocator;
-            let mut uses = Vec::new();
-            launch_memory(&args, output, &mut |slice, access| {
-                uses.push((slice, access));
-                Ok(())
-            })?;
-            for (slice, _) in &uses {
+            let mut uses = Uses(Vec::new());
+            launch_memory(&args, output, &mut uses)?;
+            for (slice, _) in &uses.0 {
                 slice.buffer.check_device(allocator)?;
             }
             let _held = Lease::acquire(
-                uses.iter()
+                uses.0
+                    .iter()
                     .filter_map(|(slice, access)| Some((slice.buffer.placed(&slice.region)?, *access))),
             )?;
             let returned = body(device, args);
-            let (mut targets, mut sources) = (Vec::new(), Vec::new());
-            output.arguments(Access::Write, &mut |slice, _| {
-                targets.push(slice);
-                Ok(())
-            })?;
-            returned.arguments(Access::Read, &mut |slice, _| {
-                sources.push(slice);
-                Ok(())
-            })?;
+            let (mut targets, mut sources) = (Returns(Vec::new()), Returns(Vec::new()));
+            output.arguments(Access::Write, &mut targets)?;
+            returned.arguments(Access::Read, &mut sources)?;
+            let (targets, sources) = (targets.0, sources.0);
             for (to, from) in targets.into_iter().zip(sources) {
                 to.buffer.store(&to.region, &from.buffer.load(&from.region));
             }
@@ -154,7 +158,36 @@ impl Runtime for Cpu {
     }
 }
 
-/// Host bytes become CPU storage without a copy, and CPU storage hands its bytes back the same way.
+/// Every slot and hold of a launch, as the device would hold it.
+struct Uses<'a>(Vec<(DramBufferSlice<'a, Cpu>, Access)>);
+
+impl<'a> Bind<'a, Cpu> for Uses<'a> {
+    fn slot(&mut self, memory: DramBufferSlice<'a, Cpu>, access: Access) -> Result<(), Error> {
+        memory.check_every_chip()?;
+        self.hold(memory, access)
+    }
+
+    fn hold(&mut self, memory: DramBufferSlice<'a, Cpu>, access: Access) -> Result<(), Error> {
+        self.0.push((memory, access));
+        Ok(())
+    }
+}
+
+/// The slots of a device function's return, in order.
+struct Returns<'a>(Vec<DramBufferSlice<'a, Cpu>>);
+
+impl<'a> Bind<'a, Cpu> for Returns<'a> {
+    fn slot(&mut self, memory: DramBufferSlice<'a, Cpu>, _: Access) -> Result<(), Error> {
+        self.0.push(memory);
+        Ok(())
+    }
+
+    fn hold(&mut self, _: DramBufferSlice<'a, Cpu>, _: Access) -> Result<(), Error> {
+        unreachable!("a device function returns tensors, which reference no other memory")
+    }
+}
+
+/// Host bytes become CPU storage by a copy, and CPU storage hands its bytes back without one.
 impl<D: Scalar> From<HostBuffer> for BufStorage<D, Bytes> {
     fn from(buffer: HostBuffer) -> Self {
         BufStorage::from_inner(Vec::<u8>::from(buffer).into())
@@ -202,6 +235,18 @@ impl internal::Backend for Cpu {
 
     fn zeroed<D: Scalar>(mapping: &Mapping) -> Self::Storage<D> {
         BufStorage::zeroed(mapping.size())
+    }
+
+    fn spm_local_load<D: Scalar + crate::scalar::RuntimeScalar>(storage: &Self::Storage<D>, index: usize) -> D {
+        storage.get(index)
+    }
+
+    fn spm_local_store<D: Scalar + crate::scalar::RuntimeScalar>(
+        storage: &mut Self::Storage<D>,
+        index: usize,
+        value: D,
+    ) {
+        storage.set(index, value);
     }
 
     fn into_vec<D: MaterializableScalar>(storage: Self::Storage<D>, mapping: &Mapping) -> Vec<D> {
@@ -306,6 +351,10 @@ impl internal::Backend for Cpu {
         src.reshape::<Src, Dst>()
     }
 
+    fn reinterpret<D: Scalar, D2: Scalar>(storage: &Self::Storage<D>) -> &Self::Storage<D2> {
+        storage.reinterpret()
+    }
+
     fn transmute<D: MaterializableScalar, Src: M, Dst: M>(
         storage: Self::Storage<D>,
         src_map: &Mapping,
@@ -322,7 +371,7 @@ impl internal::Backend for Cpu {
         HostBufferSliceMut::from(&mut **storage.inner_mut())
     }
 
-    /// Host memory moves without a copy unless it is page-locked, whose bytes are copied out.
+    /// CPU storage already holds a copy of its host bytes in ordinary memory, so it stays as it is.
     fn pin<D: MaterializableScalar>(storage: Self::Storage<D>) -> Result<Self::Storage<D>, Error> {
         Ok(storage)
     }

@@ -17,16 +17,35 @@ fn without_allocations<T>(run: impl FnOnce() -> T) -> T {
 }
 
 /// One buffer of a distinct size, or none.
-struct Value(Option<HbmBuffer>);
+struct Value(Option<DramBuffer>);
 
 impl DeviceSend for Value {
-    fn arguments<'a>(&'a self, access: Access, bind: &mut Bind<'a, '_>) -> Result<(), Error> {
-        bind(self.0.as_ref().ok_or(Error::Unplaced)?.slice(.., ..)?, access)
+    fn arguments<'a>(&'a self, access: Access, bind: &mut dyn Bind<'a>) -> Result<(), Error> {
+        bind.slot(self.0.as_ref().ok_or(Error::Unplaced)?.slice(.., ..)?, access)
+    }
+}
+
+/// How many slots, counted from 1, have that many bytes.
+#[derive(Default)]
+struct Sizes {
+    index: usize,
+    matching: usize,
+}
+
+impl<'a> Bind<'a> for Sizes {
+    fn slot(&mut self, memory: DramBufferSlice<'a>, _: Access) -> Result<(), Error> {
+        self.index += 1;
+        self.matching += usize::from(memory.size() == self.index);
+        Ok(())
+    }
+
+    fn hold(&mut self, _: DramBufferSlice<'a>, _: Access) -> Result<(), Error> {
+        Ok(())
     }
 }
 
 fn value(device: &Device, size: usize) -> Value {
-    Value(Some(HbmBuffer::alloc(device, size).unwrap()))
+    Value(Some(DramBuffer::alloc(device, size).unwrap()))
 }
 
 #[derive(DeviceSend)]
@@ -53,20 +72,14 @@ fn binding_preserves_order_without_allocating() {
     };
     let taken = std::mem::replace(&mut state.entries.0[500], Value(None));
     assert!(matches!(
-        state.arguments(Access::Read, &mut |_, _| Ok(())),
+        state.arguments(Access::Read, &mut Sizes::default()),
         Err(Error::Unplaced)
     ));
     state.entries.0[500] = taken;
     let bound = without_allocations(|| {
-        let (mut index, mut matching) = (0, 0);
-        state
-            .arguments(Access::Write, &mut |memory, _| {
-                index += 1;
-                matching += usize::from(memory.size() == index);
-                Ok(())
-            })
-            .unwrap();
-        matching
+        let mut sizes = Sizes::default();
+        state.arguments(Access::Write, &mut sizes).unwrap();
+        sizes.matching
     });
     assert_eq!(bound, 1026);
 }

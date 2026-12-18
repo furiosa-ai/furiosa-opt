@@ -59,8 +59,8 @@ macro_rules! mix_kernels {
         #[device(chip = $chips)]
         pub fn $kernel(
             device: &mut Device,
-            input: &HbmTensor<$d, m![$chips], m![$($live)*, $($broadcast),+, $packet]>,
-        ) -> HbmTensor<$out_d, m![$($chip2)*], m![$($cluster_dimension)* $($slice2)*, $packet]> {
+            input: &DramTensor<$d, m![$chips], m![$($live)*, $($broadcast),+, $packet]>,
+        ) -> DramTensor<$out_d, m![$($chip2)*], m![$($cluster_dimension)* $($slice2)*, $packet]> {
             let dm: DmTensor<$d, m![$chips], m![$($cluster)*], m![$($slice)*],
                 m![$($broadcast),+, $packet]> =
                 input.to_dm::<m![$($cluster)*], m![$($slice)*], m![$($broadcast),+, $packet]>(
@@ -78,7 +78,7 @@ macro_rules! mix_kernels {
                 .commit_trim::<$trim>()
                 .commit();
 
-            result.to_hbm::<m![$($cluster_dimension)* $($slice2)*, $packet]>(&mut device.tdma)
+            result.to_dram::<m![$($cluster_dimension)* $($slice2)*, $packet]>(&mut device.tdma)
         }
     };
 }

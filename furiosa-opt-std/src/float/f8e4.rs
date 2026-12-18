@@ -7,7 +7,7 @@ pub(crate) const F8E4_ZERO: u8 = 0x00;
 pub(crate) const F8E4_NEG_ZERO: u8 = 0x80;
 pub(crate) const F8E4_ONE: u8 = 0x38;
 
-pub(crate) fn f8_e4_to_f32(bits: u8) -> f32 {
+pub(crate) const fn f8_e4_to_f32(bits: u8) -> f32 {
     f32::from_bits(F8E4_TO_F32[bits as usize])
 }
 

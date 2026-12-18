@@ -11,10 +11,10 @@ mod cluster_size {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(valid_cluster_size, (&mut device, &input, &mut output)).await?;
 
@@ -32,10 +32,10 @@ mod slice_size {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(valid_slice_size, (&mut device, &input, &mut output)).await?;
 

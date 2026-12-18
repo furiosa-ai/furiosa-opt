@@ -42,8 +42,8 @@ macro_rules! scalar_fixture {
             #[device(chip = 1)]
             pub fn $fn(
                 device: &mut Device,
-                input: &HbmTensor<$src, m![1], m![A, B]>,
-            ) -> HbmTensor<$dst, m![1], m![B, A]> {
+                input: &DramTensor<$src, m![1], m![A, B]>,
+            ) -> DramTensor<$dst, m![1], m![B, A]> {
                 let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]>(&mut device.tdma);
 
                 let result: DmTensor<$dst, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]> = device
@@ -55,7 +55,7 @@ macro_rules! scalar_fixture {
                     .commit_trim::<m![B]>()
                     .commit();
 
-                result.to_hbm(&mut device.tdma)
+                result.to_dram(&mut device.tdma)
             }
         }
     };
@@ -89,8 +89,8 @@ pub mod f32_commit_narrow {
     #[device(chip = 1)]
     pub fn commit_narrow_f32(
         device: &mut Device,
-        input: &HbmTensor<f32, m![1], m![A, B]>,
-    ) -> HbmTensor<bf16, m![1], m![B, A]> {
+        input: &DramTensor<f32, m![1], m![A, B]>,
+    ) -> DramTensor<bf16, m![1], m![B, A]> {
         let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]>(&mut device.tdma);
 
         let result: DmTensor<bf16, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]> = device
@@ -103,7 +103,7 @@ pub mod f32_commit_narrow {
             .commit_cast::<bf16>()
             .commit();
 
-        result.to_hbm(&mut device.tdma)
+        result.to_dram(&mut device.tdma)
     }
 
     /// The ReLU-fused conversion, a separate hardware conversion rather than a mode of the one
@@ -111,8 +111,8 @@ pub mod f32_commit_narrow {
     #[device(chip = 1)]
     pub fn commit_narrow_relu_f32(
         device: &mut Device,
-        input: &HbmTensor<f32, m![1], m![A, B]>,
-    ) -> HbmTensor<bf16, m![1], m![B, A]> {
+        input: &DramTensor<f32, m![1], m![A, B]>,
+    ) -> DramTensor<bf16, m![1], m![B, A]> {
         let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]>(&mut device.tdma);
 
         let result: DmTensor<bf16, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]> = device
@@ -125,7 +125,7 @@ pub mod f32_commit_narrow {
             .commit_cast_relu::<bf16>()
             .commit();
 
-        result.to_hbm(&mut device.tdma)
+        result.to_dram(&mut device.tdma)
     }
 }
 

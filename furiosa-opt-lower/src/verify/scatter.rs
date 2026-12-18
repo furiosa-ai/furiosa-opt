@@ -1,6 +1,9 @@
 use furiosa_mapping::{FindAxisError, Mapping, MappingExt, SequencerError, SequencerMode, sequence};
 
-use super::indirect::{DmPlacement, holds_one_copy};
+use super::indirect::{
+    DmPlacement, IndexDomainError, IndexPlacement, SpmIndexSourceError, ensure_each_dm_pe_can_read_its_share,
+    holds_one_copy,
+};
 
 /// What one index entry writes into a destination, and the stride an offset counts in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,7 +11,7 @@ pub struct ScatterPayload {
     /// Destination element stride between adjacent indexed axis positions.
     pub indexed_axis_stride: usize,
     /// The destination with the indexed axis taken out.
-    pub payload: Mapping,
+    pub mapping: Mapping,
 }
 
 impl ScatterPayload {
@@ -29,6 +32,10 @@ pub enum ScatterValidationError {
         domain: Box<Mapping>,
         error: Box<SequencerError>,
     },
+    #[error(transparent)]
+    IndexDomain(#[from] IndexDomainError),
+    #[error(transparent)]
+    IndexSource(#[from] SpmIndexSourceError),
     #[error("scatter indexed axis must name an axis")]
     EmptyIndexedAxis,
     #[error("scatter indexed axis {indexed_axis} must be consecutive in destination mapping {destination}: {error}")]
@@ -56,7 +63,8 @@ pub enum ScatterValidationError {
     },
 }
 
-/// Checks that the updates supply `payload` once per entry of `domain`.
+/// Checks that the updates supply `payload` once per entry of the index's domain, and that each
+/// DM PE reads its share of an SPM index from its own cluster.
 ///
 /// The sequencer places the two, so neither has to be one consecutive region of the updates: a
 /// domain may be split around a payload axis, or spread across the cluster, slice and element
@@ -64,19 +72,20 @@ pub enum ScatterValidationError {
 pub fn validate_scatter_updates(
     updates: DmPlacement<'_>,
     payload: &Mapping,
-    domain: &Mapping,
+    index: &IndexPlacement,
 ) -> Result<(), ScatterValidationError> {
-    let updates = updates.to_mapping();
+    let domain = index.domain()?;
+    let updates_mapping = updates.to_mapping();
     let stream = payload.clone().pair(domain.clone()).normalize();
-    sequence(&[&updates], &[&stream], SequencerMode::Read).map_err(|error| {
+    sequence(&[&updates_mapping], &[&stream], SequencerMode::Read).map_err(|error| {
         ScatterValidationError::UpdatesUnplaceable {
-            updates: Box::new(updates.clone()),
+            updates: Box::new(updates_mapping),
             payload: Box::new(payload.clone()),
-            domain: Box::new(domain.clone()),
+            domain: Box::new(domain),
             error: Box::new(error),
         }
     })?;
-    Ok(())
+    Ok(ensure_each_dm_pe_can_read_its_share(index, updates)?)
 }
 
 /// Derives one entry's destination payload, retaining padding and indexed-axis stride.
@@ -108,7 +117,7 @@ pub fn scatter_payload(
         .normalize();
     Ok(ScatterPayload {
         indexed_axis_stride,
-        payload,
+        mapping: payload,
     })
 }
 
@@ -118,10 +127,10 @@ pub fn validate_scatter_payload(
     destination: &ScatterPayload,
 ) -> Result<Mapping, ScatterValidationError> {
     let source_payload = source_payload.clone().normalize();
-    sequence(&[&source_payload], &[&destination.payload], SequencerMode::Write).map_err(|error| {
+    sequence(&[&source_payload], &[&destination.mapping], SequencerMode::Write).map_err(|error| {
         ScatterValidationError::PayloadPlacement {
             source_payload: source_payload.clone(),
-            destination_payload: destination.payload.clone(),
+            destination_payload: destination.mapping.clone(),
             error,
         }
     })?;
@@ -142,7 +151,7 @@ mod tests {
         let destination = scatter_payload(&<m![C, D]>::to_value(), &<m![C]>::to_value()).unwrap();
         validate_scatter_payload(&payload, &destination).unwrap();
 
-        assert_eq!(destination.payload, <m![D]>::to_value());
+        assert_eq!(destination.mapping, <m![D]>::to_value());
         assert_eq!(destination.indexed_axis_stride, D::SIZE);
     }
 
@@ -152,7 +161,7 @@ mod tests {
         let destination = scatter_payload(&<m![C, E, D]>::to_value(), &<m![C, E]>::to_value()).unwrap();
         validate_scatter_payload(&payload, &destination).unwrap();
 
-        assert_eq!(destination.payload, <m![D]>::to_value());
+        assert_eq!(destination.mapping, <m![D]>::to_value());
         assert_eq!(destination.indexed_axis_stride, D::SIZE);
     }
 
@@ -217,7 +226,7 @@ mod tests {
             slice: &whole,
             element: updates,
         };
-        validate_scatter_updates(placement, payload, domain)
+        validate_scatter_updates(placement, payload, &IndexPlacement::DramByteOffsets(domain.clone()))
     }
 
     /// The sequencer places the domain and the payload, so neither has to be one consecutive region.

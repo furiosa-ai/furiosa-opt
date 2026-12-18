@@ -9,10 +9,10 @@ pub type Slice = m![A / 8 # 256];
 #[device(chip = 1)]
 pub fn elementwise_mul_kernel(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
-    // Move both operands from HBM to DM (DM placement is assigned automatically).
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
+    // Move both operands from DRAM to DM (DM placement is assigned automatically).
     let lhs_dm = lhs.to_dm::<Cluster, Slice, m![A % 8]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, Slice, m![A % 8]>(&mut device.tdma);
 
@@ -34,10 +34,10 @@ pub fn elementwise_mul_kernel(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         // Each slice multiplies its 8 lhs elements by the matching 8 rhs elements in VRF
-        .vector_fxp(FxpBinaryOp::MulInt, &rhs_vrf)
+        .vector_fxp(FxpBinaryOp::MulInt, rhs_vrf.view())
         .vector_final()
         .commit_trim::<m![A % 8]>()
         .commit::<m![A % 8]>();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }

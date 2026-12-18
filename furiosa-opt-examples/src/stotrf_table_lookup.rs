@@ -29,10 +29,10 @@ type TokSlice = m![Tok % 8 # 256];
 #[device(chip = 1)]
 pub fn stotrf_table_lookup_gemm(
     device: &mut Device,
-    act: &HbmTensor<f8e4m3, Chip, m![Tok, Red]>,
-    weight: &HbmTensor<f4e2m1, Chip, m![Out, Red]>,
-    w_scale: &HbmTensor<bf16, Chip, m![Out]>,
-) -> HbmTensor<bf16, Chip, m![Tok, Out]> {
+    act: &DramTensor<f8e4m3, Chip, m![Tok, Red]>,
+    weight: &DramTensor<f4e2m1, Chip, m![Out, Red]>,
+    w_scale: &DramTensor<bf16, Chip, m![Out]>,
+) -> DramTensor<bf16, Chip, m![Tok, Out]> {
     const {
         assert!(
             Red::SIZE % 64 == 0,
@@ -62,11 +62,7 @@ pub fn stotrf_table_lookup_gemm(
         let weight_dm: DmTensor<f4e2m1, Chip, GemmCl, TokSlice, m![Out % 8, Red]> =
             weight_group.to_dm(&mut device.tdma);
 
-        // Table lookup is a main-context fetch stage, so the packed f4e2m1 weight is decoded to
-        // f8e4m3 in a main-context fetch that commits the decoded stream to a resident DM. The fetch
-        // reads the packed f4 (2 codes/byte) and `fetch_table_lookup::<f8e4m3>()` decodes each 4-bit
-        // code to its e4m3 value. The decoded weight lands in a resident DM, not a transient
-        // `commit()` scratch, so the sub-context StoTrf below can read it back.
+        // Decode packed f4e2m1 weights into resident DM so the sub-context StoTrf can read them.
         let mut weight_f8_dm: DmTensor<f8e4m3, Chip, GemmCl, TokSlice, m![Out % 8, Red]> = DmTensor::new();
         device
             .main
@@ -113,10 +109,10 @@ pub fn stotrf_table_lookup_gemm(
             .vector_init()
             .vector_intra_slice_tag(TagMode::Zero)
             .vector_narrow_split::<m![Out / 4 % 2], m![Out % 4]>()
-            .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &scale_vrf)
+            .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), scale_vrf.view())
             .vector_widen_concat::<m![1], m![Out % 8]>()
+            .vector_cast::<bf16, m![Out % 8 # 16]>()
             .vector_final()
-            .cast::<bf16, m![Out % 8 # 16]>()
             .commit_trim::<m![Out % 8]>()
             .commit_view(
                 out_dm
@@ -125,7 +121,7 @@ pub fn stotrf_table_lookup_gemm(
             );
     }
 
-    let mut out = HbmTensor::<bf16, Chip, m![Tok, Out]>::new();
-    out_dm.view().to_hbm_view(&mut device.tdma, out.view_mut());
+    let mut out = DramTensor::<bf16, Chip, m![Tok, Out]>::new();
+    out_dm.view().to_dram_view(&mut device.tdma, out.view_mut());
     out
 }

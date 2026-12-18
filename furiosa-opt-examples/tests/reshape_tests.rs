@@ -9,12 +9,12 @@ async fn test_reshape() -> eyre::Result<()> {
 
     let mut device = Device::new(reshape.topology())?;
 
-    let hbm_tensor: HbmTensor<i32, m![A / 4 % 4], m![A / 16, A % 4, B]> =
+    let dram_tensor: DramTensor<i32, m![A / 4 % 4], m![A / 16, A % 4, B]> =
         HostTensor::<i32, m![A, B]>::from_vec((0..256 * 4096).collect::<Vec<_>>())
-            .to_hbm::<m![A / 4 % 4], m![A / 16, A % 4, B]>(&mut device.pdma)
+            .to_dram::<m![A / 4 % 4], m![A / 16, A % 4, B]>(&mut device.pdma)
             .await?;
 
-    let output = launch(reshape, (&mut device, &hbm_tensor)).await?;
+    let output = launch(reshape, (&mut device, &dram_tensor)).await?;
 
     assert_eq!(
         output
@@ -51,12 +51,12 @@ async fn test_reshape_different_num_axes() -> eyre::Result<()> {
 
     let mut device = Device::new(reshape_different_num_axes.topology())?;
 
-    let hbm_tensor: HbmTensor<i32, m![A / 4 % 4], m![A / 16, A % 4, B]> =
+    let dram_tensor: DramTensor<i32, m![A / 4 % 4], m![A / 16, A % 4, B]> =
         HostTensor::<i32, m![A, B]>::from_vec((0..256 * 4096).collect::<Vec<_>>())
-            .to_hbm::<m![A / 4 % 4], m![A / 16, A % 4, B]>(&mut device.pdma)
+            .to_dram::<m![A / 4 % 4], m![A / 16, A % 4, B]>(&mut device.pdma)
             .await?;
 
-    let output = launch(reshape_different_num_axes, (&mut device, &hbm_tensor)).await?;
+    let output = launch(reshape_different_num_axes, (&mut device, &dram_tensor)).await?;
 
     assert_eq!(
         output.to_host::<m![C, D, E, F]>(&mut device.pdma).await?.into_vec(),

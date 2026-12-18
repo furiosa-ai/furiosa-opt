@@ -87,7 +87,7 @@ The case study follows the same order as the rest of the book:
 2. **Hard constraints**: every kernel has a typed public boundary.
    The vocabulary output uses `Wp`, while the model vocabulary is `W`.
 3. **Kernel boundaries**: the Rust module exposes `embedding`, `projection`, `attention_forward_first`, `attention_forward`, `decoder`, and `final_layer` as separate device entry points.
-4. **Mapping and movement**: the source moves host-prepared tensors through HBM and DM and uses the representations required by each engine.
+4. **Mapping and movement**: the source moves host-prepared tensors through DRAM and DM and uses the representations required by each engine.
    See [Mapping Tensors](../mapping-tensors/index.md) and [Moving Tensors](../moving-tensors/index.md) for those contracts.
 5. **Engine choices**: projection and LM-head contractions use the Contraction Engine.
    RMSNorm and elementwise stages use the Vector Engine.
@@ -101,8 +101,8 @@ It does not redefine any individual engine API.
 
 ## Host-prepared embedding
 
-The `embedding` entry point is a host-prepared HBM copy.
-It accepts an `HbmTensor<bf16, ..., m![H]>` and copies its view into the output HBM tensor with `to_hbm_view`.
+The `embedding` entry point is a host-prepared DRAM copy.
+It accepts a `DramTensor<bf16, ..., m![H]>` and copies its view into the output DRAM tensor with `to_dram_view`.
 It is not a device lookup from token IDs and must not be described as one.
 
 The current source implements this step as [`ops::embedding`](https://github.com/furiosa-ai/furiosa-opt/blob/main/furiosa-opt-examples/src/transformer/mod.rs).
@@ -111,11 +111,11 @@ The smoke test is [`test_embedding`](https://github.com/furiosa-ai/furiosa-opt/b
 ## Decoder step
 
 `projection` receives one hidden vector, the projection and RMSNorm weights, the position-dependent `cos` and `sin` vectors, and mutable K/V caches.
-It writes Q to HBM and updates the cache.
+It writes Q to DRAM and updates the cache.
 The first attention chunk uses `attention_forward_first`.
 Later chunks use `attention_forward` to continue the online reduction state.
 
-`decoder` consumes the attention output and its reduction state, writes the residual stream back to HBM, and applies the output projection, residual path, RMSNorm, MLP, and final residual path.
+`decoder` consumes the attention output and its reduction state, writes the residual stream back to DRAM, and applies the output projection, residual path, RMSNorm, MLP, and final residual path.
 The function signatures define the required inputs and outputs.
 The implementation details are in [`furiosa-opt-examples/src/transformer/mod.rs`](https://github.com/furiosa-ai/furiosa-opt/blob/main/furiosa-opt-examples/src/transformer/mod.rs).
 
@@ -142,7 +142,7 @@ cargo furiosa-opt test --test transformer_tests
 
 The tests use seeded small fixtures and compare each supported boundary against host equations.
 They do not require model files or a sampling loop.
-Compile a selected device entry point with `--dump-schedule` to produce schedule data.
+Compile a selected device entry point with `--emit schedule -o schedule.json` to produce schedule data.
 Inspect the result with the [Schedule Viewer](../tools/schedule-viewer.md) and follow the [Scheduling and Tuning](../scheduling/index.md) comparison protocol.
 
 Keep changes disciplined: establish the oracle first, record a baseline schedule, change one mapping, movement, engine, or shape choice, and compare the same artifact.

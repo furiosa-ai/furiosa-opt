@@ -21,7 +21,7 @@ resolver = "3"
 publish = true
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(backend, values("npu"))', 'cfg(furiosa_opt)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(backend, values("npu"))'] }
 
 [workspace.dependencies]
 abi_stable = "0.11"
@@ -30,12 +30,13 @@ bincode = "1.3.3"
 bincode2 = { package = "bincode", version = "2", default-features = false, features = ["alloc", "derive"] }
 bytemuck = "1"
 cfg-if = "1"
+clap = { version = "4.3.19", features = ["derive"] }
 criterion = "0.8.1"
 env_logger = "0.11"
 eyre = "0.6.8"
 # furiosa-opt-ipc inherits this entry and builds in the root, public and firmware workspaces,
 # so each of them declares the crate.
-furiosa-opt-abi = { path = "furiosa-opt-abi", version = "0.10.0", default-features = false }
+furiosa-opt-abi = { path = "furiosa-opt-abi", version = "0.11.0", default-features = false }
 futures-executor = "0.3.28"
 half = { version = "2.3.1", features = ["num-traits"] }
 io-uring = "0.6.4"

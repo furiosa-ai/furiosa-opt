@@ -1,7 +1,7 @@
 # {{ project-name }}
 
 TCP Virtual ISA kernel scaffold generated from [furiosa-opt `base-template`](https://github.com/furiosa-ai/furiosa-opt/tree/main/base-template).
-Each kernel ships as a host binary plus a `#[device]` function compiled with `cargo furiosa-opt`.
+Each kernel ships as a host binary plus a `#[device]` function, compiled for the NPU with `cargo furiosa-opt`.
 
 ## Layout
 
@@ -20,8 +20,8 @@ First install system prerequisites, on Ubuntu 22.04 or newer (the binaries need 
 20.04 does not have):
 
 ```bash
-sudo apt install build-essential libclang-dev   # every backend
-sudo apt install gcc-aarch64-linux-gnu          # only for --backend npu
+sudo apt install build-essential libclang-dev   # every build
+sudo apt install gcc-aarch64-linux-gnu          # only for the NPU build (cargo furiosa-opt)
 ```
 
 Installing the Rust toolchain below does not cover these: rustc links host binaries with the system
@@ -37,26 +37,29 @@ cargo +nightly-2026-05-01 binstall cargo-furiosa-opt
 
 ### Run a worked example
 
+A plain `cargo` command builds and runs on the CPU. `cargo furiosa-opt` builds for the NPU.
+
 ```bash
-# Host-side emulation (default; no NPU hardware required).
+# CPU build (no NPU or SDK required).
+cargo run --release --bin gemm
+
+# NPU build.
 cargo furiosa-opt run --release --bin gemm
-
-# Mapping/shape verification only — kernel body runs against phantom (empty) tensors.
-cargo furiosa-opt --backend typecheck run --release --bin gemm
-
-# Real NPU dispatch (requires the SDK and a physical NPU; see Installation step 3).
-cargo furiosa-opt --backend npu run --release --bin gemm
 ```
 
-### Verify against the reference
+Running the NPU build requires the [Furiosa SDK](https://developer.furiosa.ai/latest/en/) and a physical NPU.
+
+### Validate the kernel
 
 ```bash
-# Full numeric comparison on simulated values.
-cargo furiosa-opt test --release --bin gemm
+# Compile every kernel for the NPU to catch mapping and shape errors (no NPU needed).
+cargo furiosa-opt compile
 
-# Under typecheck the comparison loop trivially passes: `actual` is the
-# phantom-empty Vec, so the per-element assertion has zero iterations.
-cargo furiosa-opt --backend typecheck test --release --bin gemm
+# Compare gemm's output with its host reference on the CPU (no NPU needed).
+cargo test --release --bin gemm
+
+# Compare gemm's output with its host reference on the NPU (requires the SDK and an NPU).
+cargo furiosa-opt test --release --bin gemm
 ```
 
 ### Add a Kernel
@@ -65,7 +68,7 @@ cargo furiosa-opt --backend typecheck test --release --bin gemm
 2. Append `pub mod <name>_kernel;` to `src/kernel/mod.rs`.
 3. Add `src/<name>.rs` as the host program that calls `launch(<name>_kernel, ...)`.
 4. Register a matching `[[bin]]` entry in `Cargo.toml` with `path = "src/<name>.rs"`.
-5. Run your kernel with `cargo furiosa-opt run --release --bin <name>`.
+5. Run it on the CPU with `cargo run --release --bin <name>`, or on the NPU with `cargo furiosa-opt run --release --bin <name>`.
 
 ## See Also
 

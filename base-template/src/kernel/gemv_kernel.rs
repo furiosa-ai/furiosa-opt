@@ -12,10 +12,10 @@ pub type Lane = m![1];
 #[device(chip = 1)]
 pub fn gemv_kernel(
     device: &mut Device,
-    matrix: &HbmTensor<bf16, Chip, m![I, J]>,
-    vector: &HbmTensor<bf16, Chip, m![J]>,
-) -> HbmTensor<bf16, Chip, m![I]> {
-    // Move data from HBM to DM
+    matrix: &DramTensor<bf16, Chip, m![I, J]>,
+    vector: &DramTensor<bf16, Chip, m![J]>,
+) -> DramTensor<bf16, Chip, m![I]> {
+    // Move data from DRAM to DM
     let matrix: DmTensor<bf16, Chip, Cluster, Slice, m![J]> = matrix.to_dm(&mut device.tdma);
     let vector: DmTensor<bf16, Chip, Cluster, Slice, m![J]> = vector.to_dm(&mut device.tdma);
 
@@ -39,10 +39,12 @@ pub fn gemv_kernel(
         .contract_packet::<m![1]>()
         .contract_time::<m![1]>()
         .contract_lane::<m![1], m![1 # 8]>(LaneMode::Interleaved)
-        .cast::<bf16, m![1 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![1 # 16]>()
+        .vector_final()
         .commit_trim::<m![1 # 4]>()
         .commit();
 
-    // Transfer result to HBM
-    result.to_hbm(&mut device.tdma)
+    // Transfer result to DRAM
+    result.to_dram(&mut device.tdma)
 }

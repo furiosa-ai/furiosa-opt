@@ -15,15 +15,15 @@ fn shard_input_data() -> Vec<i32> {
     sequential_i32(A::SIZE * C::SIZE * D::SIZE)
 }
 
-async fn full_input(device: &mut Device) -> eyre::Result<HbmTensor<i32, m![A], m![B, C, D]>> {
+async fn full_input(device: &mut Device) -> eyre::Result<DramTensor<i32, m![A], m![B, C, D]>> {
     Ok(HostTensor::<i32, m![A, B, C, D]>::from_vec(full_input_data())
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?)
 }
 
-async fn shard_input(device: &mut Device) -> eyre::Result<HbmTensor<i32, m![A], m![C, D]>> {
+async fn shard_input(device: &mut Device) -> eyre::Result<DramTensor<i32, m![A], m![C, D]>> {
     Ok(HostTensor::<i32, m![A, C, D]>::from_vec(shard_input_data())
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?)
 }
 

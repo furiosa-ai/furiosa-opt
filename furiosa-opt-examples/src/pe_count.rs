@@ -25,7 +25,7 @@ type Chip = m![1];
 ///
 /// Oracle: `output == input + 1`.
 #[device(chip = 1, pe = 1)]
-pub fn one_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P1]>) -> HbmTensor<i32, Chip, m![P1]> {
+pub fn one_pe_add(device: &mut Device, input: &DramTensor<i32, Chip, m![P1]>) -> DramTensor<i32, Chip, m![P1]> {
     let input_dm: DmTensor<i32, Chip, m![1], m![P1 / 4], m![P1 % 4]> = input.to_dm(&mut device.tdma);
     let result: DmTensor<i32, Chip, m![1], m![P1 / 4], m![P1 % 4]> = device
         .main
@@ -39,14 +39,14 @@ pub fn one_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P1]>) -> 
         .vector_final()
         .commit_trim::<m![P1 % 4]>()
         .commit();
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Adds 1 on the vector engine at a 2-PE device (1 cluster x 128 slices).
 ///
 /// Oracle: `output == input + 1`.
 #[device(chip = 1, pe = 2)]
-pub fn two_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P2]>) -> HbmTensor<i32, Chip, m![P2]> {
+pub fn two_pe_add(device: &mut Device, input: &DramTensor<i32, Chip, m![P2]>) -> DramTensor<i32, Chip, m![P2]> {
     let input_dm: DmTensor<i32, Chip, m![1], m![P2 / 4], m![P2 % 4]> = input.to_dm(&mut device.tdma);
     let result: DmTensor<i32, Chip, m![1], m![P2 / 4], m![P2 % 4]> = device
         .main
@@ -60,14 +60,14 @@ pub fn two_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P2]>) -> 
         .vector_final()
         .commit_trim::<m![P2 % 4]>()
         .commit();
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Adds 1 on the vector engine at a 4-PE device (1 cluster x 256 slices).
 ///
 /// Oracle: `output == input + 1`.
 #[device(chip = 1, pe = 4)]
-pub fn four_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P4]>) -> HbmTensor<i32, Chip, m![P4]> {
+pub fn four_pe_add(device: &mut Device, input: &DramTensor<i32, Chip, m![P4]>) -> DramTensor<i32, Chip, m![P4]> {
     let input_dm: DmTensor<i32, Chip, m![1], m![P4 / 4], m![P4 % 4]> = input.to_dm(&mut device.tdma);
     let result: DmTensor<i32, Chip, m![1], m![P4 / 4], m![P4 % 4]> = device
         .main
@@ -81,7 +81,7 @@ pub fn four_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P4]>) ->
         .vector_final()
         .commit_trim::<m![P4 % 4]>()
         .commit();
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Adds 1 on the vector engine at an 8-PE device (2 clusters x 256 slices). The DM layout now
@@ -89,7 +89,7 @@ pub fn four_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P4]>) ->
 ///
 /// Oracle: `output == input + 1`.
 #[device(chip = 1, pe = 8)]
-pub fn eight_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P8]>) -> HbmTensor<i32, Chip, m![P8]> {
+pub fn eight_pe_add(device: &mut Device, input: &DramTensor<i32, Chip, m![P8]>) -> DramTensor<i32, Chip, m![P8]> {
     let input_dm: DmTensor<i32, Chip, m![P8 / 1024], m![P8 / 4 % 256], m![P8 % 4]> = input.to_dm(&mut device.tdma);
     let result: DmTensor<i32, Chip, m![P8 / 1024], m![P8 / 4 % 256], m![P8 % 4]> = device
         .main
@@ -103,19 +103,19 @@ pub fn eight_pe_add(device: &mut Device, input: &HbmTensor<i32, Chip, m![P8]>) -
         .vector_final()
         .commit_trim::<m![P8 % 4]>()
         .commit();
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Adds 1 on the vector engine at a 2-chip 8-PE device (2 chips x 2 clusters x 256 slices). The DM
-/// layout now carries a 2-wide chip dimension (`P2C / 2048`) above the cluster dimension, so the HBM
+/// layout now carries a 2-wide chip dimension (`P2C / 2048`) above the cluster dimension, so the DRAM
 /// input must be chip-distributed too (a 1-chip `Broadcast` input cannot spread across chips).
 ///
 /// Oracle: `output == input + 1`.
 #[device(chip = 2, pe = 8)]
 pub fn two_chip_add(
     device: &mut Device,
-    input: &HbmTensor<i32, m![P2C / 2048], m![P2C % 2048]>,
-) -> HbmTensor<i32, m![P2C / 2048], m![P2C % 2048]> {
+    input: &DramTensor<i32, m![P2C / 2048], m![P2C % 2048]>,
+) -> DramTensor<i32, m![P2C / 2048], m![P2C % 2048]> {
     let input_dm: DmTensor<i32, m![P2C / 2048], m![P2C / 1024 % 2], m![P2C / 4 % 256], m![P2C % 4]> =
         input.to_dm(&mut device.tdma);
     let result: DmTensor<i32, m![P2C / 2048], m![P2C / 1024 % 2], m![P2C / 4 % 256], m![P2C % 4]> = device
@@ -130,7 +130,7 @@ pub fn two_chip_add(
         .vector_final()
         .commit_trim::<m![P2C % 4]>()
         .commit();
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Adds 1 on the vector engine at a 4-chip 8-PE device (4 chips x 2 clusters x 256 slices), the
@@ -140,8 +140,8 @@ pub fn two_chip_add(
 #[device(chip = 4, pe = 8)]
 pub fn four_chip_add(
     device: &mut Device,
-    input: &HbmTensor<i32, m![P4C / 2048], m![P4C % 2048]>,
-) -> HbmTensor<i32, m![P4C / 2048], m![P4C % 2048]> {
+    input: &DramTensor<i32, m![P4C / 2048], m![P4C % 2048]>,
+) -> DramTensor<i32, m![P4C / 2048], m![P4C % 2048]> {
     let input_dm: DmTensor<i32, m![P4C / 2048], m![P4C / 1024 % 2], m![P4C / 4 % 256], m![P4C % 4]> =
         input.to_dm(&mut device.tdma);
     let result: DmTensor<i32, m![P4C / 2048], m![P4C / 1024 % 2], m![P4C / 4 % 256], m![P4C % 4]> = device
@@ -156,5 +156,5 @@ pub fn four_chip_add(
         .vector_final()
         .commit_trim::<m![P4C % 4]>()
         .commit();
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }

@@ -143,7 +143,7 @@ axes![A = 128, H = 2, V = 16, Rep = 2, G = 2];
 // Valid: DMA replicates `[H, V]` across `Rep`; reshape exposes `Rep` as a broadcast.
 fn named_broadcast(
     device: &mut Device,
-    input: &HbmTensor<bf16, m![1], m![A, H, V]>,
+    input: &DramTensor<bf16, m![1], m![A, H, V]>,
 ) -> DmTensor<bf16, m![1], m![1 # 2], m![A, H], m![V]> {
     let written: DmTensor<bf16, m![1], m![1 # 2], m![A, Rep], m![H, V]> =
         input.to_dm::<m![1 # 2], m![A, Rep], m![H, V]>(&mut device.tdma);
@@ -161,7 +161,7 @@ fn named_broadcast(
 // Invalid for lifting: `G` stores different values, but reshape names it as a broadcast.
 fn without_broadcast(
     device: &mut Device,
-    input: &HbmTensor<bf16, m![1], m![A, G, H, V]>,
+    input: &DramTensor<bf16, m![1], m![A, G, H, V]>,
 ) -> DmTensor<bf16, m![1], m![1 # 2], m![A, H], m![V]> {
     let written: DmTensor<bf16, m![1], m![1 # 2], m![A, G], m![H, V]> =
         input.to_dm::<m![1 # 2], m![A, G], m![H, V]>(&mut device.tdma);

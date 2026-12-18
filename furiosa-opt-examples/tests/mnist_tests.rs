@@ -10,21 +10,21 @@ async fn test_mnist() -> eyre::Result<()> {
     let mut device = Device::new(forward.topology())?;
 
     let w1 = HostTensor::<bf16, m![H, X]>::from_safetensors(&model.tensor("hw.fc1.weight")?)?
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let b1 = HostTensor::<bf16, m![H]>::from_safetensors(&model.tensor("fc1.bias")?)?
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let w2 = HostTensor::<bf16, m![C, H]>::from_safetensors(&model.tensor("hw.fc2.weight")?)?
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let b2 = HostTensor::<bf16, m![C]>::from_safetensors(&model.tensor("hw.fc2.bias")?)?
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
 
     for i in 0..10 {
         let img = HostTensor::<bf16, m![X]>::from_safetensors(&model.tensor(&format!("hw.image_{i}"))?)?
-            .to_hbm(&mut device.pdma)
+            .to_dram(&mut device.pdma)
             .await?;
 
         let logits = launch(forward, (&mut device, &img, &w1, &b1, &w2, &b2))

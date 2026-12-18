@@ -6,17 +6,17 @@ Mappings and packet sizes are the author-facing controls.
 Sequencer mechanics explain the loops, strides, access sizes, and lifetimes shared by Fetch, Commit, and DMA.
 The pseudo-type examples introduce the model; Access Size and Architecture explain the concrete engine behavior.
 The Fetch and Commit Engines each use one sequencer to address DM.
-The DMA Engine chains a read sequencer and a write sequencer to move data among DM and HBM without intermediate buffers.
+The DMA Engine chains a read sequencer and a write sequencer to move data among DM and DRAM without intermediate buffers.
 
 ## Interface
 
 `MemTensor` and `StreamTensor` are teaching-only pseudo types that isolate the buffer-to-stream pattern, so this section can explain sequencer mechanics without introducing every engine type.
-The real engine APIs use different types (`DmTensor`, `HbmTensor`, `TuTensor`, …), but every concrete pair maps onto the same `MemTensor` → `StreamTensor` shape illustrated below.
+The real engine APIs use different types (`DmTensor`, `DramTensor`, `TuTensor`, …), but every concrete pair maps onto the same `MemTensor` → `StreamTensor` shape illustrated below.
 
 `MemTensor` holds data in some memory mapping `Buf`.
-DM, SPM, and HBM tensors play this role in the public API.
+DM, SPM, and DRAM tensors play this role in the public API.
 
-The DMA Engine chains a read sequencer and a write sequencer to move data among DM, SPM, and HBM without intermediate buffers.
+The DMA Engine chains a read sequencer and a write sequencer to move data among DM, SPM, and DRAM without intermediate buffers.
 
 ```rust,ignore
 {{#include ../../../furiosa-opt-std/src/tensor/pseudo.rs:buf_tensor_def}}

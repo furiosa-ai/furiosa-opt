@@ -9,9 +9,9 @@ type Cluster = m![1 # 2];
 #[device(chip = 4)]
 pub fn matmul_wo_broadcast(
     device: &mut Device,
-    lhs: &HbmTensor<i8, Chip, m![A, B]>,
-    rhs: &HbmTensor<i8, Chip, m![A, B]>,
-) -> HbmTensor<i8, Chip, m![1]> {
+    lhs: &DramTensor<i8, Chip, m![A, B]>,
+    rhs: &DramTensor<i8, Chip, m![A, B]>,
+) -> DramTensor<i8, Chip, m![1]> {
     let lhs = lhs.to_dm::<Cluster, m![A / 16], m![A % 16, B]>(&mut device.tdma);
     let rhs = rhs.to_dm::<Cluster, m![A / 16], m![A % 16, B]>(&mut device.tdma);
     let rhs: TrfTensor<i8, Chip, Cluster, m![A / 16], m![1], m![A % 16, B]> = device
@@ -32,11 +32,11 @@ pub fn matmul_wo_broadcast(
         .contract_lane::<m![1], m![1 # 8]>(LaneMode::Interleaved)
         .vector_init()
         .vector_inter_slice_reduce::<m![1 # 256], m![1]>(InterSliceReduceOpI32::Add)
+        .vector_cast::<i8, m![1 # 32]>()
         .vector_final()
-        .cast::<i8, m![1 # 32]>()
         .commit_trim::<m![1 # 8]>()
         .commit();
 
-    // write back to HBM.
-    matmul_result.to_hbm(&mut device.tdma)
+    // write back to DRAM.
+    matmul_result.to_dram(&mut device.tdma)
 }

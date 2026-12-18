@@ -17,7 +17,7 @@ Run a binary on the CPU, then check mappings, compare values with an oracle, and
 cargo run --release --bin gemm
 cargo furiosa-opt compile
 cargo test --release --bin gemm
-cargo furiosa-opt compile gemm_kernel --dump-schedule schedule.json
+cargo furiosa-opt compile gemm_kernel --exact --emit schedule -o schedule.json
 ```
 
 Quick Start introduces these commands in context.
@@ -72,6 +72,8 @@ Artifacts are written under the output directory (see [`FURIOSA_OPT_OUT_DIR`](#e
 ## Direct compilation: `cargo furiosa-opt compile`
 
 `cargo furiosa-opt compile` compiles `#[device]` functions directly, without the cargo passthrough.
+Direct compilation and the automatic Cargo pre-step schedule commands in kernel source order, including in runtime loop bodies.
+The compiler sets command start times and allocates memory for the resulting [schedule](../scheduling/schedule.md).
 
 ```bash
 # Compile every #[device] function in every kernel package.
@@ -80,9 +82,13 @@ cargo furiosa-opt compile
 # Compile only the functions matching a filter, in one package.
 cargo furiosa-opt compile transpose_simple -p my_kernels
 
-# Compile a single function and dump its schedule for the Schedule Viewer.
+# Compile a single function and write its standalone compiler image.
+cargo furiosa-opt compile transpose::transpose_simple -p my_kernels \
+  --exact -o transpose.image
+
+# Compile a single function and emit its schedule for the Schedule Viewer.
 cargo furiosa-opt compile transpose::transpose_simple \
-  --dump-schedule schedule.json
+  --exact --emit schedule -o schedule.json
 ```
 
 
@@ -93,30 +99,46 @@ Filters are matched as a substring against `#[device]` function names as a full 
 A function is compiled if it matches any filter.
 When omitted, all device functions are compiled.
 
+### `--exact`
+
+Match `[FILTER]...` against the full device-function path or a `::` suffix instead of by substring.
+Use `--exact` with `-o`/`--output` so a single-kernel build does not match a sibling whose name contains the filter.
+
 ### `-p`, `--package` _name_
 
 Restrict compilation to the named kernel package.
 The option may be repeated to select multiple kernel packages.
 When omitted, all kernel packages are compiled.
 
+### `-o`, `--output` _path_
+
+Write the compilation output for one concrete `#[device]` function in one kernel package to _path_ (relative to the caller's working directory).
+By default (`--emit image`), writes the standalone compiler image and reuses the kernel cache on warm builds without recompiling.
+Single-file outputs are replaced atomically after compilation succeeds; rejected selections or failed compilations leave any previous file untouched.
+
+```bash
+cargo furiosa-opt compile transpose::transpose_simple -p my_kernels \
+  --exact -o transpose.image
+```
+
+### `--emit` _kind_
+
+Select one or more artifacts to emit (repeatable or comma-separated).
+Pass `--emit <kind> -o <path>` for a single artifact, or `--emit <kind>=<path>` to emit multiple stages in one compilation pass (stopping at the deepest requested stage):
+
+```bash
+cargo furiosa-opt compile transpose::transpose_simple -p my_kernels \
+  --exact --emit visa=transpose.visa,schedule=transpose.json,image=transpose.elf
+```
+
+- `image` (default): standalone ELF64 compiler image.
+- `visa`: intermediate vISA text (Stage 1).
+- `schedule`: schedule JSON for the [Schedule Viewer](./schedule-viewer.md) (Stage 3).
+
 ### `--message-format` _format_
 
 Diagnostic format forwarded to the compiler (e.g.
 `json`), so tools can machine-parse kernel-compile failure diagnostics.
-
-### `--dump-visa` _file_
-
-Dump the intermediate vISA to a file.
-Should only be used when compiling a single kernel.
-
-
-### `--dump-schedule` _file_
-
-Dump the schedule as JSON for the [Schedule Viewer](./schedule-viewer.md).
-Should only be used when compiling a single kernel.
-
-
-
 
 ## Environment variables
 
@@ -124,4 +146,3 @@ Should only be used when compiling a single kernel.
 
 Kernel output directory.
 Defaults to `<workspace target>/furiosa-opt/kernel`.
-

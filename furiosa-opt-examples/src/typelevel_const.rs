@@ -18,13 +18,13 @@ axes![A = 512, B = 32];
 /// as a value in `0..N`). `N` is monomorphized to a literal at translation.
 fn transpose_rows<const N: usize>(
     device: &mut Device,
-    input: HbmTensorView<'_, i8, m![1], m![A, B]>,
-    output: &mut HbmTensor<i8, m![1], m![B, A]>,
+    input: DramTensorView<'_, i8, m![1], m![A, B]>,
+    output: &mut DramTensor<i8, m![1], m![B, A]>,
 ) {
     for b in 0..N {
         let input_slice = input.tile::<m![B], 1, m![A, 1 # 32]>(b);
         let output_slice = output.view_mut().tile::<m![B], 1, m![1 #{!} 32, A]>(b);
-        input_slice.to_hbm_view(&mut device.tdma, output_slice);
+        input_slice.to_dram_view(&mut device.tdma, output_slice);
     }
 }
 
@@ -34,9 +34,9 @@ fn transpose_rows<const N: usize>(
 #[device(chip = 1)]
 pub fn typelevel_const(
     device: &mut Device,
-    input: HbmTensorView<'_, i8, m![1], m![A, B]>,
-) -> HbmTensor<i8, m![1], m![B, A]> {
-    let mut output = HbmTensor::<i8, m![1], m![B, A]>::new();
+    input: DramTensorView<'_, i8, m![1], m![A, B]>,
+) -> DramTensor<i8, m![1], m![B, A]> {
+    let mut output = DramTensor::<i8, m![1], m![B, A]>::new();
     transpose_rows::<32>(device, input, &mut output);
     output
 }
@@ -46,7 +46,7 @@ pub fn typelevel_const(
 /// `K` into a size position the way a literal would be.
 fn stage<const K: usize>(
     device: &mut Device,
-    input: &HbmTensor<i8, m![1], m![A]>,
+    input: &DramTensor<i8, m![1], m![A]>,
 ) -> DmTensor<i8, m![1], m![1], m![A / { K }], m![A % { K }]> {
     input.to_dm(&mut device.tdma)
 }
@@ -55,7 +55,7 @@ fn stage<const K: usize>(
 /// the companion of [`typelevel_const`]: one covers a const read as a loop
 /// bound, this one a const spliced into the mapping itself.
 #[device(chip = 1, pe = 1)]
-pub fn typelevel_mapping(device: &mut Device, input: &HbmTensor<i8, m![1], m![A]>) -> HbmTensor<i8, m![1], m![A]> {
+pub fn typelevel_mapping(device: &mut Device, input: &DramTensor<i8, m![1], m![A]>) -> DramTensor<i8, m![1], m![A]> {
     let staged = stage::<8>(device, input);
-    staged.to_hbm(&mut device.tdma)
+    staged.to_dram(&mut device.tdma)
 }

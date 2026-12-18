@@ -8,12 +8,8 @@ use crate::backend::{Backend, internal};
 use crate::runtime::CurrentBackend;
 use crate::scalar::*;
 
-/// Checks a tile over one level of a placement: `LEN` cells of `Source` from a compile-time start
-/// must spell `Target`.
-///
-/// `hole_fill` is what the cells outside the tile become. A read source leaves them accessible
-/// ([`PaddingKind::Top`]); a write destination forbids them ([`PaddingKind::Bottom`]) so the commit
-/// sequencer never writes them.
+/// Validates that a compile-time tile of `Source` has mapping `Target`.
+/// `hole_fill` permits source overreads and prevents destination writes outside the tile.
 pub(crate) fn assert_tile<Index: M, Source: M, Target: M, const LEN: usize>(hole_fill: PaddingKind) {
     config_tile(TileInput {
         index: Index::to_value(),
@@ -23,6 +19,14 @@ pub(crate) fn assert_tile<Index: M, Source: M, Target: M, const LEN: usize>(hole
         hole_fill,
     })
     .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// A Slice tile that starts past slice 0 is not supported yet, on the device or here.
+pub(crate) fn assert_slice_tile_starts_at_zero(start: usize) {
+    assert!(
+        start == 0,
+        "a slice_tile at a non-zero index ({start}) is not supported yet"
+    );
 }
 
 /// A tile mapping derived from its source mapping instead of supplied by an API caller.
@@ -55,7 +59,7 @@ fn assert_valid_derivation<E2: M>() {
 }
 
 /// Which cells of a base tensor a view covers, without the base's cells: an offset into the base,
-/// with the view's own mapping `E` at the type level. A [`View`] pairs it with the cells; an HBM
+/// with the view's own mapping `E` at the type level. A [`View`] pairs it with the cells; a DRAM
 /// view applies it to the bytes it loads from device memory with [`Self::over`].
 #[derive(Debug, Clone)]
 pub(crate) struct Window<E: M> {
@@ -128,6 +132,11 @@ impl<E: M> Window<E> {
         crate::storage::window_base(&self.base_map, &self.offset)
     }
 
+    /// Whether a tile narrowed the window, even one starting at the base tensor's offset 0.
+    pub(crate) fn is_tiled(&self) -> bool {
+        self.offset != Index::new()
+    }
+
     /// Element count of the base tensor.
     pub(crate) fn base_len(&self) -> usize {
         self.base_map.size()
@@ -160,7 +169,7 @@ impl<E: M> Window<E> {
 /// tiling). `S` is the only thing the kinds of view differ in:
 /// - [`TensorView`] / [`TensorViewMut`]: the base tensor's host storage, which the view reads and
 ///   writes directly.
-/// - an HBM view's device memory, whose cells a device function reads only through the backend.
+/// - a DRAM view's device memory, whose cells a device function reads only through the backend.
 pub struct View<'l, D: Scalar, E: M, B: Backend, S> {
     pub(crate) inner: S,
     pub(crate) window: Window<E>,
@@ -192,6 +201,16 @@ impl<'l, D: Scalar, E: M, B: Backend, S> View<'l, D, E, B, S> {
             window: Window::new(),
             marker: PhantomData,
         }
+    }
+
+    /// Panics if the view is a tile, for an operation that takes only a view of its whole tensor. The
+    /// panic names the operation's call site.
+    #[track_caller]
+    pub(crate) fn assert_untiled(&self) {
+        assert!(
+            !self.window.is_tiled(),
+            "this operation needs a whole view, not a tile of one"
+        );
     }
 }
 
@@ -236,7 +255,8 @@ impl<'l, D: Scalar, E: M, B: Backend> TensorViewMut<'l, D, E, B> {
     /// Splits the tensor view by tiling. As a write destination, the cells outside
     /// the tile must be down padding ([`PaddingKind::Bottom`]) so the commit
     /// sequencer never writes them.
-    pub fn tile<I: M, E2: M, const LEN: usize>(self, start: usize) -> TensorViewMut<'l, D, E2, B> {
+    pub fn tile<I: M, E2: M, const LEN: usize>(self, start: impl RuntimeIndex) -> TensorViewMut<'l, D, E2, B> {
+        let start = start.into_usize();
         assert_tile::<I, E, E2, LEN>(PaddingKind::Bottom);
         self.retile::<I, E2>(start, LEN)
     }
@@ -291,7 +311,7 @@ impl<'l, D: Scalar, E: M, B: Backend> TensorViewMut<'l, D, E, B> {
     /// preserve which axes are live for a later partial-view relayout to resolve.
     ///
     /// Kept a *runtime* `assert_eq!`, not a `const` block: every
-    /// `{Dm,Hbm}TensorView(Mut)::reshape` delegates its `Element`-inclusive combined mapping here (see
+    /// `{Dm,Dram}TensorView(Mut)::reshape` delegates its `Element`-inclusive combined mapping here (see
     /// [`Tensor::reshape`]'s matching note -- a `const` block trips at monomorphization regardless of
     /// whether the call is ever reached at runtime).
     pub unsafe fn reshape<E2: M>(self) -> TensorViewMut<'l, D, E2, B> {
@@ -326,7 +346,8 @@ impl<'l, D: Scalar, E: M, B: Backend> TensorViewMut<'l, D, E, B> {
 impl<'l, D: Scalar, E: M, B: Backend> TensorView<'l, D, E, B> {
     /// Splits the tensor view by tiling. As a read source, the cells outside the
     /// tile stay accessible ([`PaddingKind::Top`]).
-    pub fn tile<I: M, E2: M, const LEN: usize>(&self, start: usize) -> TensorView<'l, D, E2, B> {
+    pub fn tile<I: M, E2: M, const LEN: usize>(&self, start: impl RuntimeIndex) -> TensorView<'l, D, E2, B> {
+        let start = start.into_usize();
         assert_tile::<I, E, E2, LEN>(PaddingKind::Top);
         self.retile::<I, E2>(start, LEN)
     }
@@ -392,7 +413,7 @@ impl<'l, D: Scalar, E: M, B: Backend> TensorView<'l, D, E, B> {
     /// preserve which axes are live for a later partial-view relayout to resolve.
     ///
     /// Kept a *runtime* `assert_eq!`, not a `const` block: every
-    /// `{Dm,Hbm}TensorView(Mut)::reshape` delegates its `Element`-inclusive combined mapping here (see
+    /// `{Dm,Dram}TensorView(Mut)::reshape` delegates its `Element`-inclusive combined mapping here (see
     /// [`Tensor::reshape`]'s matching note -- a `const` block trips at monomorphization regardless of
     /// whether the call is ever reached at runtime).
     pub unsafe fn reshape<E2: M>(self) -> TensorView<'l, D, E2, B> {
@@ -400,6 +421,22 @@ impl<'l, D: Scalar, E: M, B: Backend> TensorView<'l, D, E, B> {
         TensorView {
             inner: self.inner,
             window: self.window.reshape(),
+            marker: PhantomData,
+        }
+    }
+
+    /// Reads the whole view's bytes as `D2` cells laid out as `E2`, consuming `self`: a rewrap of the
+    /// same borrow under another scalar, no data copied.
+    ///
+    /// # Safety
+    ///
+    /// `E2` must lay out each `D2` cell where its bytes sit in `E`'s layout of `D`. The view must
+    /// not be a tile (asserted): a tile's padding has no layout in `D2`.
+    pub(crate) unsafe fn reinterpret<D2: Scalar, E2: M>(self) -> TensorView<'l, D2, E2, B> {
+        self.assert_untiled();
+        TensorView {
+            inner: B::reinterpret(self.inner),
+            window: Window::new(),
             marker: PhantomData,
         }
     }

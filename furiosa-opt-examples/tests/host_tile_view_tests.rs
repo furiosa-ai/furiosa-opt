@@ -17,11 +17,11 @@ async fn test_host_tile_moves_the_requested_row_to_the_requested_row() -> eyre::
     let mut device = Device::new(tile_move.topology())?;
 
     let table = HostTensor::<bf16, m![C, H]>::from_vec(table())
-        .to_hbm::<Chip, m![C, H]>(&mut device.pdma)
+        .to_dram::<Chip, m![C, H]>(&mut device.pdma)
         .await?;
     // -1.0 marks a row the kernel never wrote, which no source row can be mistaken for.
     let mut out = HostTensor::<bf16, m![C, H]>::from_vec(vec![bf16::from_f32(-1.0); C::SIZE * H::SIZE])
-        .to_hbm::<Chip, m![C, H]>(&mut device.pdma)
+        .to_dram::<Chip, m![C, H]>(&mut device.pdma)
         .await?;
 
     let src = table.view().tile::<m![C], 1, SmallRow>(3);
@@ -48,10 +48,10 @@ async fn test_host_tile_offsets_may_be_runtime_values() -> eyre::Result<()> {
     let mut device = Device::new(tile_move.topology())?;
 
     let table = HostTensor::<bf16, m![C, H]>::from_vec(table())
-        .to_hbm::<Chip, m![C, H]>(&mut device.pdma)
+        .to_dram::<Chip, m![C, H]>(&mut device.pdma)
         .await?;
     let mut out = HostTensor::<bf16, m![C, H]>::from_vec(vec![bf16::from_f32(-1.0); C::SIZE * H::SIZE])
-        .to_hbm::<Chip, m![C, H]>(&mut device.pdma)
+        .to_dram::<Chip, m![C, H]>(&mut device.pdma)
         .await?;
 
     // Cross the allocation's first, middle, and last rows on both the immutable source view and

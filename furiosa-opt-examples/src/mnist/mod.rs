@@ -7,8 +7,8 @@ type Cluster = m![1 # 2];
 
 fn fc1_matmul(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![X]>,
-    weight: &HbmTensor<bf16, Chip, m![H, X]>,
+    input: &DramTensor<bf16, Chip, m![X]>,
+    weight: &DramTensor<bf16, Chip, m![H, X]>,
 ) -> DmTensor<bf16, Chip, Cluster, m![H], m![1 # 16]> {
     let input_dm: DmTensor<bf16, Chip, Cluster, m![H], m![X]> = input.to_dm(&mut device.tdma);
     let weight_dm: DmTensor<bf16, Chip, Cluster, m![H], m![X]> = weight.to_dm(&mut device.tdma);
@@ -29,14 +29,16 @@ fn fc1_matmul(
         .contract_packet::<m![1]>()
         .contract_time::<m![1]>()
         .contract_lane::<m![1], m![1 # 8]>(LaneMode::Interleaved)
-        .cast::<bf16, m![1 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![1 # 16]>()
+        .vector_final()
         .commit_trim::<m![1 # 16]>()
         .commit()
 }
 
 fn fc1_bias_prepared(
     device: &mut Device,
-    bias: &HbmTensor<bf16, Chip, m![H]>,
+    bias: &DramTensor<bf16, Chip, m![H]>,
 ) -> DmTensor<bf16, Chip, Cluster, m![H], m![1 # 16]> {
     let bias_dm_0: DmTensor<bf16, Chip, Cluster, m![H / 8, 1 # 8], m![H % 8]> = bias.to_dm(&mut device.tdma);
     let bias_dm_1: DmTensor<bf16, Chip, Cluster, m![H / 8, 1 # 8], m![H % 8, 1 # 8]> = device
@@ -67,9 +69,9 @@ fn fc1_bias_prepared(
 
 fn fc1_relu(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![X]>,
-    weight: &HbmTensor<bf16, Chip, m![H, X]>,
-    bias: &HbmTensor<bf16, Chip, m![H]>,
+    input: &DramTensor<bf16, Chip, m![X]>,
+    weight: &DramTensor<bf16, Chip, m![H, X]>,
+    bias: &DramTensor<bf16, Chip, m![H]>,
 ) -> DmTensor<bf16, Chip, Cluster, m![H], m![1 # 4]> {
     let matmul = fc1_matmul(device, input, weight);
     let bias_dm_4 = fc1_bias_prepared(device, bias);
@@ -84,8 +86,8 @@ fn fc1_relu(
         .vector_intra_slice_unzip::<I, m![1]>()
         .vector_clip_zip(ClipBinaryOpF32::Add)
         .vector_clip(ClipBinaryOpF32::Max, 0.0f32)
+        .vector_cast::<bf16, m![1 # 16]>()
         .vector_final()
-        .cast::<bf16, m![1 # 16]>()
         .commit_trim::<m![1 # 4]>()
         .commit()
 }
@@ -93,7 +95,7 @@ fn fc1_relu(
 fn fc2_matmul(
     device: &mut Device,
     input: DmTensor<bf16, Chip, Cluster, m![H], m![1 # 4]>,
-    weight: &HbmTensor<bf16, Chip, m![C, H]>,
+    weight: &DramTensor<bf16, Chip, m![C, H]>,
 ) -> DmTensor<bf16, Chip, Cluster, m![C, 1 # 16], m![1 # 16]> {
     let input_dm: DmTensor<bf16, Chip, Cluster, m![C, 1 # 16], m![H]> = fc2_input_prepared(device, input);
     let weight_dm: DmTensor<bf16, Chip, Cluster, m![C, 1 # 16], m![H]> = weight.to_dm(&mut device.tdma);
@@ -114,7 +116,9 @@ fn fc2_matmul(
         .contract_packet::<m![1]>()
         .contract_time::<m![1]>()
         .contract_lane::<m![1], m![1 # 8]>(LaneMode::Interleaved)
-        .cast::<bf16, m![1 # 16]>()
+        .vector_init()
+        .vector_cast::<bf16, m![1 # 16]>()
+        .vector_final()
         .commit_trim::<m![1 # 16]>()
         .commit()
 }
@@ -136,7 +140,7 @@ fn fc2_input_prepared(
 
 fn fc2_bias_prepared(
     device: &mut Device,
-    bias: &HbmTensor<bf16, Chip, m![C]>,
+    bias: &DramTensor<bf16, Chip, m![C]>,
 ) -> DmTensor<bf16, Chip, Cluster, m![C, 1 # 16], m![1 # 16]> {
     let bias_dm_0: DmTensor<bf16, Chip, Cluster, m![1 # 16, 1 # 16], m![C]> = bias.to_dm(&mut device.tdma);
     let bias_dm_1: DmTensor<bf16, Chip, Cluster, m![Dummy16, 1 # 16], m![C]> = unsafe { bias_dm_0.reshape() };
@@ -159,9 +163,9 @@ fn fc2_bias_prepared(
 fn fc2(
     device: &mut Device,
     input: DmTensor<bf16, Chip, Cluster, m![H], m![1 # 4]>,
-    weight: &HbmTensor<bf16, Chip, m![C, H]>,
-    bias: &HbmTensor<bf16, Chip, m![C]>,
-) -> HbmTensor<bf16, Chip, m![C]> {
+    weight: &DramTensor<bf16, Chip, m![C, H]>,
+    bias: &DramTensor<bf16, Chip, m![C]>,
+) -> DramTensor<bf16, Chip, m![C]> {
     let matmul = fc2_matmul(device, input, weight);
     let bias_dm = fc2_bias_prepared(device, bias);
 
@@ -174,23 +178,23 @@ fn fc2(
         .vector_init()
         .vector_intra_slice_unzip::<I, m![1]>()
         .vector_clip_zip(ClipBinaryOpF32::Add)
+        .vector_cast::<bf16, m![1 # 16]>()
         .vector_final()
-        .cast::<bf16, m![1 # 16]>()
         .commit_trim::<m![1 # 16]>()
         .commit();
 
-    logits.to_hbm(&mut device.tdma)
+    logits.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn forward(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![X]>,
-    fc1_weight: &HbmTensor<bf16, Chip, m![H, X]>,
-    fc1_bias: &HbmTensor<bf16, Chip, m![H]>,
-    fc2_weight: &HbmTensor<bf16, Chip, m![C, H]>,
-    fc2_bias: &HbmTensor<bf16, Chip, m![C]>,
-) -> HbmTensor<bf16, Chip, m![C]> {
+    input: &DramTensor<bf16, Chip, m![X]>,
+    fc1_weight: &DramTensor<bf16, Chip, m![H, X]>,
+    fc1_bias: &DramTensor<bf16, Chip, m![H]>,
+    fc2_weight: &DramTensor<bf16, Chip, m![C, H]>,
+    fc2_bias: &DramTensor<bf16, Chip, m![C]>,
+) -> DramTensor<bf16, Chip, m![C]> {
     let hidden = fc1_relu(device, input, fc1_weight, fc1_bias);
     fc2(device, hidden, fc2_weight, fc2_bias)
 }

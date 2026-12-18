@@ -125,7 +125,7 @@ pub(crate) fn assert_packet_one_or_two_flit<D: Scalar, Packet: M>() {
     };
 }
 
-/// Asserts one slice's vector register file operand fits [`VRF_BYTES`] (every `VrfTensor::new`).
+/// Asserts one slice's vector register file operand fits [`VRF_BYTES`] (every `VrfTensor::from_inner`).
 ///
 /// A compile-time check, unlike the TRF's: the VRF is one undivided file per slice, so its capacity
 /// is fixed here, while `to_trf` checks the whole tensor register file.
@@ -180,11 +180,29 @@ pub(crate) fn assert_reshape_dimension_preserved<
     assert_element_preserved::<Element, Element2>();
 }
 
-/// Asserts a HBM `reshape` preserves its whole `Chip` / `Element` partition (it relabels the
-/// mapping, it moves no data). HBM has no `Cluster`/`Slice` axis, so those two are the whole
+/// Asserts a DRAM `reshape` preserves its whole `Chip` / `Element` partition (it relabels the
+/// mapping, it moves no data). DRAM has no `Cluster`/`Slice` axis, so those two are the whole
 /// partition here.
-pub(crate) fn assert_hbm_reshape_dimension_preserved<Chip: M, Chip2: M, Element: M, Element2: M>() {
+pub(crate) fn assert_dram_reshape_dimension_preserved<Chip: M, Chip2: M, Element: M, Element2: M>() {
     assert_chip_preserved::<Chip, Chip2>();
+    assert_element_preserved::<Element, Element2>();
+}
+
+/// Asserts an SPM `reshape` preserves its whole `Chip` / `Cluster` / `Pe` / `Element` partition
+/// (it relabels the mapping, it moves no data).
+pub(crate) fn assert_spm_reshape_dimension_preserved<
+    Chip: M,
+    Chip2: M,
+    Cluster: M,
+    Cluster2: M,
+    Pe: M,
+    Pe2: M,
+    Element: M,
+    Element2: M,
+>() {
+    assert_chip_preserved::<Chip, Chip2>();
+    assert_cluster_preserved::<Cluster, Cluster2>();
+    assert_pe_preserved::<Pe, Pe2>();
     assert_element_preserved::<Element, Element2>();
 }
 
@@ -240,9 +258,25 @@ pub(crate) fn assert_slice_preserved<Slice: M, Slice2: M>() {
     const { assert!(Slice::SIZE == Slice2::SIZE, "Slice size must be preserved") };
 }
 
+/// Asserts the `Pe` size is preserved across a transfer, reshape or fetch lift.
+pub(crate) fn assert_pe_preserved<Pe: M, Pe2: M>() {
+    const { assert!(Pe::SIZE == Pe2::SIZE, "PE size must be preserved") };
+}
+
 /// Asserts the `Element` size is preserved across a transfer / reshape.
 fn assert_element_preserved<Element: M, Element2: M>() {
     const { assert!(Element::SIZE == Element2::SIZE, "Element size must be preserved") };
+}
+
+/// Asserts a reinterpretation as another scalar keeps the bytes it names: `Element` cells of `D`
+/// span as many bytes as `Element2` cells of `D2`.
+pub(crate) fn assert_bytes_preserved<D: Scalar, Element: M, D2: Scalar, Element2: M>() {
+    const {
+        assert!(
+            size_in_bytes(D::BITS, Element::SIZE) == size_in_bytes(D2::BITS, Element2::SIZE),
+            "a reinterpretation must keep the bytes of each slice's elements"
+        )
+    };
 }
 
 /// Byte size of `length` elements of a `bits`-wide scalar.

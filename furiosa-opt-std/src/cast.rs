@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use furiosa_opt_lower::CastKind;
+pub use crate::engine::vector::cast::VectorCast;
 
 use crate::scalar::{bf16, f4e2m1, f8e4m3, f8e5m2, i4, i5, i9};
 
@@ -9,7 +9,7 @@ use super::scalar::{MaterializableScalar, Scalar};
 /// Host-side value conversion between scalar types: what a conversion computes, not a claim that
 /// hardware performs it. Some impls match no hardware conversion at all (`i32 -> u8`, `i32 -> i5`),
 /// existing only for the contraction fold's round trip. Each converting stage names its own legal
-/// subset in a subtrait its primitive binds instead ([`FetchCast`], [`CastEngineCast`],
+/// subset in a subtrait its primitive binds instead ([`FetchCast`], [`VectorCast`],
 /// [`CommitCast`]); only `contract_outer` still binds `Cast`, gated by [`ContractionCast`].
 pub trait Cast<D: Scalar> {
     /// Casts self to target type D.
@@ -42,14 +42,14 @@ impl FetchCast<bf16> for f32 {}
 
 /// Input scalar types the Fetch Adapter's fixed table-lookup cast can decode to `OutD`.
 ///
-/// One impl per hardware table: a paired 4b->8b decode of `f4e2m1` into either 8-bit float, and a
-/// non-paired 8-bit decode of either into `bf16`, which is the only route from an 8-bit float to
+/// One impl per hardware table: a paired decode of `f4e2m1` into either 8-bit float or `bf16`, and a
+/// non-paired 8-bit decode of either 8-bit float into `bf16`, which is the only route from it to
 /// `bf16` since no [`FetchCast`] does it. Selecting the table by type is what lets
 /// `fetch_table_lookup` takes no runtime table argument. See `computing-tensors/fetch-adapter.md`.
 #[diagnostic::on_unimplemented(
     message = "cannot apply `fetch_table_lookup()` from `{Self}` to `{D}`",
     label = "unsupported fixed table-lookup conversion",
-    note = "supported conversions: f4e2m1 -> f8e4m3/f8e5m2 and f8e4m3/f8e5m2 -> bf16; the table is selected by the source type"
+    note = "supported conversions: f4e2m1 -> f8e4m3/f8e5m2/bf16 and f8e4m3/f8e5m2 -> bf16; the table is selected by the source type"
 )]
 pub trait TableLookupCast<D: Scalar> {
     /// Functional model of the hardware decode table.
@@ -65,6 +65,13 @@ impl TableLookupCast<f8e4m3> for f4e2m1 {
 impl TableLookupCast<f8e5m2> for f4e2m1 {
     fn lookup(self) -> f8e5m2 {
         f8e5m2::from_f32(self.to_f32())
+    }
+}
+
+impl TableLookupCast<bf16> for f4e2m1 {
+    /// Every `f4e2m1` value has at most 1 mantissa bit, so the `bf16` entry is exact.
+    fn lookup(self) -> bf16 {
+        bf16::from_f32(self.to_f32())
     }
 }
 
@@ -119,45 +126,13 @@ impl FetchZeroPointSub<i9> for i8 {
     }
 }
 
-/// Output element types the Cast Engine narrows an `i32` / `f32` packet to, one impl per RNGD
-/// cast-compaction conversion. No identity impl: a width-preserving cast is not a compaction and
-/// the stage rejects it. See `computing-tensors/cast-engine.md`.
-#[diagnostic::on_unimplemented(
-    message = "cannot apply `cast()` from `{Self}` to `{D}`",
-    label = "unsupported Cast Engine conversion",
-    note = "supported conversions: i32 -> i4/i8/i16 and f32 -> f8e4m3/f8e5m2/bf16; use `.fetch_cast::<...>()` for widening"
-)]
-pub trait CastEngineCast<D: Scalar>: Cast<D> {
-    /// Hardware conversion represented by this scalar pair.
-    const KIND: CastKind;
-}
-
-impl CastEngineCast<i4> for i32 {
-    const KIND: CastKind = CastKind::I32ToI4;
-}
-impl CastEngineCast<i8> for i32 {
-    const KIND: CastKind = CastKind::I32ToI8;
-}
-impl CastEngineCast<i16> for i32 {
-    const KIND: CastKind = CastKind::I32ToI16;
-}
-impl CastEngineCast<f8e4m3> for f32 {
-    const KIND: CastKind = CastKind::F32ToF8E4M3;
-}
-impl CastEngineCast<f8e5m2> for f32 {
-    const KIND: CastKind = CastKind::F32ToF8E5M2;
-}
-impl CastEngineCast<bf16> for f32 {
-    const KIND: CastKind = CastKind::F32ToBf16;
-}
-
 /// The one cast the Commit Adapter folds in on the way to DM: `f32 -> bf16`
-/// (ReLU optionally fused). Anything else narrows in [`CastEngineCast`]; a plain `commit()`
+/// (ReLU optionally fused). Anything else narrows in [`VectorCast`]; a plain `commit()`
 /// performs no type conversion. See `computing-tensors/commit-adapter.md`.
 #[diagnostic::on_unimplemented(
     message = "cannot apply `commit_cast()` from `{Self}` to `{D}`",
     label = "unsupported Commit Adapter conversion",
-    note = "supported conversion: f32 -> bf16; use `.cast::<..., OutPacket>()` for Cast Engine narrowing"
+    note = "supported conversion: f32 -> bf16; use `.vector_cast::<..., OutPacket>()` for Vector Engine narrowing"
 )]
 pub trait CommitCast<D: Scalar>: Cast<D> {
     /// The fused-ReLU form of the same conversion: negatives clamp to zero on the way through.

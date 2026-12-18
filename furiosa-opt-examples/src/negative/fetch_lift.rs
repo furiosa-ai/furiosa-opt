@@ -157,8 +157,8 @@ type Cluster = m![1 # 2];
 #[device(chip = 1)]
 pub fn live_placement_renamed(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A, G, H, V]>,
-    output: &mut HbmTensor<bf16, Chip, m![A, H, V]>,
+    input: &DramTensor<bf16, Chip, m![A, G, H, V]>,
+    output: &mut DramTensor<bf16, Chip, m![A, H, V]>,
 ) {
     let dm: DmTensor<bf16, Chip, Cluster, m![A, G], m![H, V]> =
         input.to_dm::<Cluster, m![A, G], m![H, V]>(&mut device.tdma);
@@ -172,15 +172,15 @@ pub fn live_placement_renamed(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+    result.view().to_dram_view(&mut device.tdma, output.view_mut());
 }
 
 /// Rejects a lifted axis whose 4-byte step cannot be represented by an 8-byte-aligned fetch base.
 #[device(chip = 1)]
 pub fn unaligned_base_step(
     device: &mut Device,
-    input: &HbmTensor<i8, Chip, m![A, Step, Four]>,
-    output: &mut HbmTensor<i8, Chip, m![A, Step, Four # 8]>,
+    input: &DramTensor<i8, Chip, m![A, Step, Four]>,
+    output: &mut DramTensor<i8, Chip, m![A, Step, Four # 8]>,
 ) {
     let dm: DmTensor<i8, Chip, Cluster, m![A, 2], m![Step, Four]> =
         input.to_dm::<Cluster, m![A, 2], m![Step, Four]>(&mut device.tdma);
@@ -194,5 +194,5 @@ pub fn unaligned_base_step(
         .commit_trim::<m![Four # 8]>()
         .commit();
 
-    result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+    result.view().to_dram_view(&mut device.tdma, output.view_mut());
 }

@@ -1,4 +1,4 @@
-# The CLI: docker run -v "$PWD":/work asia-northeast3-docker.pkg.dev/next-gen-infra/furiosa-ai/furiosa-opt:<tag> --backend npu build
+# The CLI: docker run -v "$PWD":/work asia-northeast3-docker.pkg.dev/next-gen-infra/furiosa-ai/furiosa-opt:<tag> build
 FROM ubuntu:24.04
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

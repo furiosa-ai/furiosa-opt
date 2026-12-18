@@ -26,31 +26,30 @@ type FourChips = m![C4];
 #[device(chip = 1, pe = 1)]
 pub fn one_pe_gather(
     device: &mut Device,
-    table: &HbmTensor<bf16, OneChip, m![TK, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R1]>,
-) -> HbmTensor<bf16, OneChip, m![R1, TD]> {
+    table: &DramTensor<bf16, OneChip, m![TK, TD]>,
+    index: &DramTensor<i32, OneChip, m![R1]>,
+) -> DramTensor<bf16, OneChip, m![R1, TD]> {
     let values: DmTensor<bf16, OneChip, OneCluster, m![R1 / 2], m![R1 % 2, TD]> = table
         .gather::<m![TK], m![TD]>()
-        .by_byte_offsets::<m![R1]>(index)
+        .by_dram_byte_offsets::<m![R1]>(index.view())
         .to_dm(&mut device.tdma);
 
-    values.to_hbm(&mut device.tdma)
+    values.to_dram(&mut device.tdma)
 }
 
 /// Scatters `R1` rows at a 1-PE device.
 #[device(chip = 1, pe = 1)]
 pub fn one_pe_scatter(
     device: &mut Device,
-    data: &HbmTensor<bf16, OneChip, m![R1, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R1]>,
-    output: &mut HbmTensor<bf16, OneChip, m![TC, TD]>,
+    data: &DramTensor<bf16, OneChip, m![R1, TD]>,
+    index: &DramTensor<i32, OneChip, m![R1]>,
+    output: &mut DramTensor<bf16, OneChip, m![TC, TD]>,
 ) {
     let data_dm: DmTensor<bf16, OneChip, OneCluster, m![R1 / 2], m![R1 % 2, TD]> = data.to_dm(&mut device.tdma);
 
     output
-        .view_mut()
         .scatter::<m![TC], m![TD]>()
-        .by_byte_offsets::<m![R1]>(index.view())
+        .by_dram_byte_offsets::<m![R1]>(index.view())
         .from_dm(&mut device.tdma, data_dm);
 }
 
@@ -58,31 +57,30 @@ pub fn one_pe_scatter(
 #[device(chip = 1, pe = 2)]
 pub fn two_pe_gather(
     device: &mut Device,
-    table: &HbmTensor<bf16, OneChip, m![TK, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R2]>,
-) -> HbmTensor<bf16, OneChip, m![R2, TD]> {
+    table: &DramTensor<bf16, OneChip, m![TK, TD]>,
+    index: &DramTensor<i32, OneChip, m![R2]>,
+) -> DramTensor<bf16, OneChip, m![R2, TD]> {
     let values: DmTensor<bf16, OneChip, OneCluster, m![R2 / 2], m![R2 % 2, TD]> = table
         .gather::<m![TK], m![TD]>()
-        .by_byte_offsets::<m![R2]>(index)
+        .by_dram_byte_offsets::<m![R2]>(index.view())
         .to_dm(&mut device.tdma);
 
-    values.to_hbm(&mut device.tdma)
+    values.to_dram(&mut device.tdma)
 }
 
 /// Scatters `R2` rows at a 2-PE device.
 #[device(chip = 1, pe = 2)]
 pub fn two_pe_scatter(
     device: &mut Device,
-    data: &HbmTensor<bf16, OneChip, m![R2, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R2]>,
-    output: &mut HbmTensor<bf16, OneChip, m![TC, TD]>,
+    data: &DramTensor<bf16, OneChip, m![R2, TD]>,
+    index: &DramTensor<i32, OneChip, m![R2]>,
+    output: &mut DramTensor<bf16, OneChip, m![TC, TD]>,
 ) {
     let data_dm: DmTensor<bf16, OneChip, OneCluster, m![R2 / 2], m![R2 % 2, TD]> = data.to_dm(&mut device.tdma);
 
     output
-        .view_mut()
         .scatter::<m![TC], m![TD]>()
-        .by_byte_offsets::<m![R2]>(index.view())
+        .by_dram_byte_offsets::<m![R2]>(index.view())
         .from_dm(&mut device.tdma, data_dm);
 }
 
@@ -90,31 +88,30 @@ pub fn two_pe_scatter(
 #[device(chip = 1, pe = 4)]
 pub fn four_pe_gather(
     device: &mut Device,
-    table: &HbmTensor<bf16, OneChip, m![TK, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R4]>,
-) -> HbmTensor<bf16, OneChip, m![R4, TD]> {
+    table: &DramTensor<bf16, OneChip, m![TK, TD]>,
+    index: &DramTensor<i32, OneChip, m![R4]>,
+) -> DramTensor<bf16, OneChip, m![R4, TD]> {
     let values: DmTensor<bf16, OneChip, OneCluster, m![R4 / 2], m![R4 % 2, TD]> = table
         .gather::<m![TK], m![TD]>()
-        .by_byte_offsets::<m![R4]>(index)
+        .by_dram_byte_offsets::<m![R4]>(index.view())
         .to_dm(&mut device.tdma);
 
-    values.to_hbm(&mut device.tdma)
+    values.to_dram(&mut device.tdma)
 }
 
 /// Scatters `R4` rows at a 4-PE device.
 #[device(chip = 1, pe = 4)]
 pub fn four_pe_scatter(
     device: &mut Device,
-    data: &HbmTensor<bf16, OneChip, m![R4, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R4]>,
-    output: &mut HbmTensor<bf16, OneChip, m![TC, TD]>,
+    data: &DramTensor<bf16, OneChip, m![R4, TD]>,
+    index: &DramTensor<i32, OneChip, m![R4]>,
+    output: &mut DramTensor<bf16, OneChip, m![TC, TD]>,
 ) {
     let data_dm: DmTensor<bf16, OneChip, OneCluster, m![R4 / 2], m![R4 % 2, TD]> = data.to_dm(&mut device.tdma);
 
     output
-        .view_mut()
         .scatter::<m![TC], m![TD]>()
-        .by_byte_offsets::<m![R4]>(index.view())
+        .by_dram_byte_offsets::<m![R4]>(index.view())
         .from_dm(&mut device.tdma, data_dm);
 }
 
@@ -122,31 +119,30 @@ pub fn four_pe_scatter(
 #[device(chip = 1, pe = 8)]
 pub fn eight_pe_gather(
     device: &mut Device,
-    table: &HbmTensor<bf16, OneChip, m![TK, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R8]>,
-) -> HbmTensor<bf16, OneChip, m![R8, TD]> {
+    table: &DramTensor<bf16, OneChip, m![TK, TD]>,
+    index: &DramTensor<i32, OneChip, m![R8]>,
+) -> DramTensor<bf16, OneChip, m![R8, TD]> {
     let values: DmTensor<bf16, OneChip, PaddedCluster, m![R8 / 2], m![R8 % 2, TD]> = table
         .gather::<m![TK], m![TD]>()
-        .by_byte_offsets::<m![R8]>(index)
+        .by_dram_byte_offsets::<m![R8]>(index.view())
         .to_dm(&mut device.tdma);
 
-    values.to_hbm(&mut device.tdma)
+    values.to_dram(&mut device.tdma)
 }
 
 /// Scatters `R8` rows at an 8-PE device.
 #[device(chip = 1, pe = 8)]
 pub fn eight_pe_scatter(
     device: &mut Device,
-    data: &HbmTensor<bf16, OneChip, m![R8, TD]>,
-    index: &HbmTensor<i32, OneChip, m![R8]>,
-    output: &mut HbmTensor<bf16, OneChip, m![TC, TD]>,
+    data: &DramTensor<bf16, OneChip, m![R8, TD]>,
+    index: &DramTensor<i32, OneChip, m![R8]>,
+    output: &mut DramTensor<bf16, OneChip, m![TC, TD]>,
 ) {
     let data_dm: DmTensor<bf16, OneChip, PaddedCluster, m![R8 / 2], m![R8 % 2, TD]> = data.to_dm(&mut device.tdma);
 
     output
-        .view_mut()
         .scatter::<m![TC], m![TD]>()
-        .by_byte_offsets::<m![R8]>(index.view())
+        .by_dram_byte_offsets::<m![R8]>(index.view())
         .from_dm(&mut device.tdma, data_dm);
 }
 
@@ -154,31 +150,30 @@ pub fn eight_pe_scatter(
 #[device(chip = 2, pe = 8)]
 pub fn two_chip_gather(
     device: &mut Device,
-    table: &HbmTensor<bf16, TwoChips, m![TK, TD]>,
-    index: &HbmTensor<i32, TwoChips, m![R8]>,
-) -> HbmTensor<bf16, TwoChips, m![R8, TD]> {
+    table: &DramTensor<bf16, TwoChips, m![TK, TD]>,
+    index: &DramTensor<i32, TwoChips, m![R8]>,
+) -> DramTensor<bf16, TwoChips, m![R8, TD]> {
     let values: DmTensor<bf16, TwoChips, PaddedCluster, m![R8 / 2], m![R8 % 2, TD]> = table
         .gather::<m![TK], m![TD]>()
-        .by_byte_offsets::<m![R8]>(index)
+        .by_dram_byte_offsets::<m![R8]>(index.view())
         .to_dm(&mut device.tdma);
 
-    values.to_hbm(&mut device.tdma)
+    values.to_dram(&mut device.tdma)
 }
 
 /// Scatters `R8` rows on each of two chips.
 #[device(chip = 2, pe = 8)]
 pub fn two_chip_scatter(
     device: &mut Device,
-    data: &HbmTensor<bf16, TwoChips, m![R8, TD]>,
-    index: &HbmTensor<i32, TwoChips, m![R8]>,
-    output: &mut HbmTensor<bf16, TwoChips, m![TC, TD]>,
+    data: &DramTensor<bf16, TwoChips, m![R8, TD]>,
+    index: &DramTensor<i32, TwoChips, m![R8]>,
+    output: &mut DramTensor<bf16, TwoChips, m![TC, TD]>,
 ) {
     let data_dm: DmTensor<bf16, TwoChips, PaddedCluster, m![R8 / 2], m![R8 % 2, TD]> = data.to_dm(&mut device.tdma);
 
     output
-        .view_mut()
         .scatter::<m![TC], m![TD]>()
-        .by_byte_offsets::<m![R8]>(index.view())
+        .by_dram_byte_offsets::<m![R8]>(index.view())
         .from_dm(&mut device.tdma, data_dm);
 }
 
@@ -186,30 +181,29 @@ pub fn two_chip_scatter(
 #[device(chip = 4, pe = 8)]
 pub fn four_chip_gather(
     device: &mut Device,
-    table: &HbmTensor<bf16, FourChips, m![TK, TD]>,
-    index: &HbmTensor<i32, FourChips, m![R8]>,
-) -> HbmTensor<bf16, FourChips, m![R8, TD]> {
+    table: &DramTensor<bf16, FourChips, m![TK, TD]>,
+    index: &DramTensor<i32, FourChips, m![R8]>,
+) -> DramTensor<bf16, FourChips, m![R8, TD]> {
     let values: DmTensor<bf16, FourChips, PaddedCluster, m![R8 / 2], m![R8 % 2, TD]> = table
         .gather::<m![TK], m![TD]>()
-        .by_byte_offsets::<m![R8]>(index)
+        .by_dram_byte_offsets::<m![R8]>(index.view())
         .to_dm(&mut device.tdma);
 
-    values.to_hbm(&mut device.tdma)
+    values.to_dram(&mut device.tdma)
 }
 
 /// Scatters `R8` rows on each of four chips.
 #[device(chip = 4, pe = 8)]
 pub fn four_chip_scatter(
     device: &mut Device,
-    data: &HbmTensor<bf16, FourChips, m![R8, TD]>,
-    index: &HbmTensor<i32, FourChips, m![R8]>,
-    output: &mut HbmTensor<bf16, FourChips, m![TC, TD]>,
+    data: &DramTensor<bf16, FourChips, m![R8, TD]>,
+    index: &DramTensor<i32, FourChips, m![R8]>,
+    output: &mut DramTensor<bf16, FourChips, m![TC, TD]>,
 ) {
     let data_dm: DmTensor<bf16, FourChips, PaddedCluster, m![R8 / 2], m![R8 % 2, TD]> = data.to_dm(&mut device.tdma);
 
     output
-        .view_mut()
         .scatter::<m![TC], m![TD]>()
-        .by_byte_offsets::<m![R8]>(index.view())
+        .by_dram_byte_offsets::<m![R8]>(index.view())
         .from_dm(&mut device.tdma, data_dm);
 }

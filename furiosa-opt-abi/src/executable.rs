@@ -157,29 +157,6 @@ pub const ALIGNMENT: usize = 256;
 /// compiler splits a program into chunks no larger.
 pub const CHUNK_LIMIT: usize = 1 << 20;
 
-#[cfg(feature = "bincode")]
-mod codec {
-    use bincode::de::BorrowDecoder;
-    use bincode::enc::Encoder;
-    use bincode::error::{DecodeError, EncodeError};
-    use bincode::{BorrowDecode, Encode};
-
-    use super::Executable;
-
-    impl Encode for Executable<'_> {
-        fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-            self.bytes.encode(encoder)
-        }
-    }
-
-    impl<'de: 'a, 'a, Context> BorrowDecode<'de, Context> for Executable<'a> {
-        fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
-            let bytes = <&'de [u8]>::borrow_decode(decoder)?;
-            Self::parse(bytes).map_err(|_| DecodeError::Other("malformed executable"))
-        }
-    }
-}
-
 /// The executable's first bytes.
 #[derive(FromBytes, IntoBytes, KnownLayout, Immutable)]
 #[repr(C)]

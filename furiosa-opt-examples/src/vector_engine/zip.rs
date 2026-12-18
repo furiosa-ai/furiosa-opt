@@ -3,9 +3,9 @@ use super::*;
 #[device(chip = 1)]
 pub fn ve_group_pair_add(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -22,7 +22,7 @@ pub fn ve_group_pair_add(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `a + b` over two whole slice-resident rows, with the group axis read inside the row.
@@ -34,9 +34,9 @@ pub fn ve_group_pair_add(
 #[device(chip = 1)]
 pub fn ve_group_pair_add_group_axis_inner(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, Slice, m![A]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, Slice, m![A]>(&mut device.tdma);
 
@@ -53,7 +53,7 @@ pub fn ve_group_pair_add_group_axis_inner(
         .commit_trim::<m![A % 8]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `2a + 4b` on interleaved `f32` inputs, with each doubling done as `exponent += 1` on the bit
@@ -65,9 +65,9 @@ pub fn ve_group_pair_add_group_axis_inner(
 #[device(chip = 1)]
 pub fn ve_group_pair_reinterpret_scale_f32(
     device: &mut Device,
-    lhs: &HbmTensor<f32, Chip, m![A]>,
-    rhs: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<f32, Chip, m![A]>,
+    rhs: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -87,7 +87,7 @@ pub fn ve_group_pair_reinterpret_scale_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `|a| + |b|` on `f32`, with the sign bit cleared per group by the Logic cluster.
@@ -97,9 +97,9 @@ pub fn ve_group_pair_reinterpret_scale_f32(
 #[device(chip = 1)]
 pub fn ve_group_pair_logic_abs_add_f32(
     device: &mut Device,
-    lhs: &HbmTensor<f32, Chip, m![A]>,
-    rhs: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<f32, Chip, m![A]>,
+    rhs: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -119,15 +119,15 @@ pub fn ve_group_pair_logic_abs_add_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_preprocess_both(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -145,15 +145,15 @@ pub fn ve_group_pair_preprocess_both(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_preprocess_g0(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -171,15 +171,15 @@ pub fn ve_group_pair_preprocess_g0(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_preprocess_g1(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -197,7 +197,7 @@ pub fn ve_group_pair_preprocess_g1(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// An op *after* the zip, with a bare operand. The zip merges the two groups, so from there on the
@@ -206,9 +206,9 @@ pub fn ve_group_pair_preprocess_g1(
 #[device(chip = 1)]
 pub fn ve_group_pair_post_zip(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -226,15 +226,15 @@ pub fn ve_group_pair_post_zip(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_chain(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -253,14 +253,14 @@ pub fn ve_group_pair_chain(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 #[device(chip = 1)]
 pub fn ve_group_pair_fxp(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -277,15 +277,15 @@ pub fn ve_group_pair_fxp(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_logic(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -302,15 +302,15 @@ pub fn ve_group_pair_logic(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_fp(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -330,7 +330,7 @@ pub fn ve_group_pair_fp(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Same pipeline as `ve_group_pair_fp`, but with an extra `Q` axis threaded
@@ -340,9 +340,9 @@ pub fn ve_group_pair_fp(
 #[device(chip = 1)]
 pub fn ve_group_pair_fp_multi_packet(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![Q, A]>,
-    rhs: &HbmTensor<i32, Chip, m![Q, A]>,
-) -> HbmTensor<f32, Chip, m![Q, A]> {
+    lhs: &DramTensor<i32, Chip, m![Q, A]>,
+    rhs: &DramTensor<i32, Chip, m![Q, A]>,
+) -> DramTensor<f32, Chip, m![Q, A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![Q, A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![Q, A % 2]>(&mut device.tdma);
 
@@ -362,15 +362,73 @@ pub fn ve_group_pair_fp_multi_packet(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
+}
+
+/// `ve_group_pair_fp` with the divider as the zip: `lhs / rhs`.
+#[device(chip = 1)]
+pub fn ve_group_pair_fp_div_zip(
+    device: &mut Device,
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
+    let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
+    let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
+
+    let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
+        .main
+        .begin_interleaved::<I, _, _, _, _, _>(lhs_dm.view(), rhs_dm.view())
+        .fetch::<m![I], m![A % 2]>()
+        .fetch_cast::<i32>()
+        .collect::<m![I], m![A % 2 # 8]>()
+        .vector_init()
+        .vector_intra_slice_unzip::<I, m![1]>()
+        .vector_fxp_to_fp(31)
+        .vector_narrow_split::<m![1 # 2], m![A % 2 # 4]>()
+        .vector_fp_div_zip()
+        .vector_widen_concat::<m![1], m![A % 2 # 8]>()
+        .vector_final()
+        .commit_trim::<m![A % 2]>()
+        .commit();
+
+    result.to_dram(&mut device.tdma)
+}
+
+/// `ve_group_pair_fp_div_zip` in `Mode10`: `rhs / lhs`.
+#[device(chip = 1)]
+pub fn ve_group_pair_fp_div_zip_mode10(
+    device: &mut Device,
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
+    let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
+    let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
+
+    let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
+        .main
+        .begin_interleaved::<I, _, _, _, _, _>(lhs_dm.view(), rhs_dm.view())
+        .fetch::<m![I], m![A % 2]>()
+        .fetch_cast::<i32>()
+        .collect::<m![I], m![A % 2 # 8]>()
+        .vector_init()
+        .vector_intra_slice_unzip::<I, m![1]>()
+        .vector_fxp_to_fp(31)
+        .vector_narrow_split::<m![1 # 2], m![A % 2 # 4]>()
+        .vector_fp_div_zip_with_mode(BinaryArgMode::Mode10)
+        .vector_widen_concat::<m![1], m![A % 2 # 8]>()
+        .vector_final()
+        .commit_trim::<m![A % 2]>()
+        .commit();
+
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_unary(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -391,15 +449,15 @@ pub fn ve_group_pair_unary(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_unary_selective(
     device: &mut Device,
-    lhs: &HbmTensor<i32, Chip, m![A]>,
-    rhs: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<i32, Chip, m![A]>,
+    rhs: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -420,7 +478,7 @@ pub fn ve_group_pair_unary_selective(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 // =============================================================================
@@ -430,7 +488,10 @@ pub fn ve_group_pair_unary_selective(
 /// Ternary operation example using VectorTensor with tuple syntax.
 /// output = input * 2.0 + 3.0  (using MulAdd: a*b+c where a=input, b=2.0, c=3.0)
 #[device(chip = 1)]
-pub fn ve_elementwise_ternary(device: &mut Device, input: &HbmTensor<f32, Chip, m![A]>) -> HbmTensor<f32, Chip, m![A]> {
+pub fn ve_elementwise_ternary(
+    device: &mut Device,
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -450,7 +511,7 @@ pub fn ve_elementwise_ternary(device: &mut Device, input: &HbmTensor<f32, Chip, 
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Ternary operation with stash as operand0.
@@ -459,8 +520,8 @@ pub fn ve_elementwise_ternary(device: &mut Device, input: &HbmTensor<f32, Chip, 
 #[device(chip = 1)]
 pub fn ve_elementwise_ternary_stash(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -481,7 +542,7 @@ pub fn ve_elementwise_ternary_stash(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// VectorTensorPair ternary operation example.
@@ -491,9 +552,9 @@ pub fn ve_elementwise_ternary_stash(
 #[device(chip = 1)]
 pub fn ve_group_pair_ternary(
     device: &mut Device,
-    lhs: &HbmTensor<f32, Chip, m![A]>,
-    rhs: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<f32, Chip, m![A]>,
+    rhs: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -513,7 +574,7 @@ pub fn ve_group_pair_ternary(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// VectorTensorPair ternary operation with selective groups.
@@ -523,9 +584,9 @@ pub fn ve_group_pair_ternary(
 #[device(chip = 1)]
 pub fn ve_group_pair_ternary_selective(
     device: &mut Device,
-    lhs: &HbmTensor<f32, Chip, m![A]>,
-    rhs: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<f32, Chip, m![A]>,
+    rhs: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -546,7 +607,7 @@ pub fn ve_group_pair_ternary_selective(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 // =============================================================================

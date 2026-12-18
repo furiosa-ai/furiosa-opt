@@ -14,9 +14,9 @@ type Lane = m![Col];
 #[device(chip = 1)]
 pub fn lift_to_trf_contract(
     device: &mut Device,
-    act: &HbmTensor<i8, Chip, m![Row, Grp, Act, Dot]>,
-    weight: &HbmTensor<i8, Chip, m![Row, Grp, Col, Dot]>,
-) -> HbmTensor<i32, Chip, m![Row, Grp, Act, Col]> {
+    act: &DramTensor<i8, Chip, m![Row, Grp, Act, Dot]>,
+    weight: &DramTensor<i8, Chip, m![Row, Grp, Col, Dot]>,
+) -> DramTensor<i32, Chip, m![Row, Grp, Act, Col]> {
     let act_dm = act.to_dm::<Cluster, Lifted, m![Act, Dot]>(&mut device.tdma);
     let weight_dm = weight.to_dm::<Cluster, Replicated, m![Grp, Col, Dot]>(&mut device.tdma);
 
@@ -40,5 +40,5 @@ pub fn lift_to_trf_contract(
         .commit_trim::<m![Col]>()
         .commit();
 
-    result.to_hbm::<m![Row, Grp, Act, Col]>(&mut device.tdma)
+    result.to_dram::<m![Row, Grp, Act, Col]>(&mut device.tdma)
 }

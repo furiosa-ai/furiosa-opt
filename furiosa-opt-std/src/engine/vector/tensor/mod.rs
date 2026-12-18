@@ -13,31 +13,44 @@
 //! # Initialization / Entry (on CollectTensor / ContractTensor)
 //! ```text
 //! vector_init()                              → VectorInitTensor
-//!   ├─ vector_intra_slice_tag(TagMode) → VectorBranchTensor           { VeOrder::IntraFirst }
+//!   ├─ vector_intra_slice_tag(tag)           → VectorTagTensor              { VeOrder::IntraFirst }
 //!   ├─ vector_intra_slice_unzip(...)         → VectorTensorPair             { VeOrder::IntraFirst }
-//!   └─ vector_inter_slice_reduce(op)         → VectorInterSliceReduceTensor { VeOrder::InterFirst }
+//!   ├─ vector_inter_slice_reduce(op)         → VectorInterSliceReduceTensor { VeOrder::InterFirst }
+//!   └─ vector_cast()                         → VectorCastTensor
 //! ```
 //!
 //! # Exit
-//! `vector_final()` exits the VE pipeline and returns a `VectorFinalTensor`.
-//! From there, `commit`, `cast`, `to_vrf`, or `transpose` are available.
+//! `vector_final()` exits the VE pipeline from any `Way8` stage and returns a `VectorFinalTensor`.
+//! From there, `to_vrf()`, `to_vrf_view()`, `transpose()`, and `commit_trim()` are available.
 //!
-//! # Four Pipeline Paths
+//! # Pipeline Paths
+//! `intra` denotes intra-slice computation; `inter` denotes inter-slice reduction.
+//! Brackets mark stages that may be skipped.
 //! ```text
-//! Path 1 (intra only):     vector_init → vector_intra_slice_tag → [intra stages] → vector_final
-//! Path 2 (intra → inter):  vector_init → vector_intra_slice_tag → [intra stages] → vector_inter_slice_reduce → vector_final
-//! Path 3 (inter only):     vector_init → vector_inter_slice_reduce → vector_final
-//! Path 4 (inter → intra):  vector_init → vector_inter_slice_reduce → vector_intra_slice_tag → [intra stages] → vector_final
+//! intra only:    vector_init → intra         → [filter] → [cast] → vector_final
+//! intra → inter: vector_init → intra → inter → [filter] → [cast] → vector_final
+//! inter only:    vector_init → inter         → [filter] → [cast] → vector_final
+//! inter → intra: vector_init → inter → intra → [filter] → [cast] → vector_final
+//! cast only:     vector_init → cast                             → vector_final
 //! ```
+//! Filter and cast sit outside both computation blocks: they read the last block's result,
+//! whichever order the blocks ran in. The inter-slice reducer clears every tag bit, so a tag filter
+//! needs the intra-slice block after it.
 //!
 //! # Intra-Slice Stage Flow (IntraSliceStage)
 //! ```text
-//! Tag → Logic → Fxp → FxpToFp → Narrow(Way4) → Fp → IntraSliceReduce → FpDiv → Widen(Way8) → FpToFxp → Clip
+//! Tag → Logic → Fxp → FxpToFp → Narrow(Way4) → Fp → IntraSliceReduce → FpDiv → Widen(Way8) → FpToFxp → Clip → TagWrite
 //! ```
+//! Each stage's `Stage::OutputWay` is the packet width of the stream it emits: Narrow, Fp,
+//! IntraSliceReduce and FpDiv emit `Way4`, and Widen emits `Way8` again.
+//!
+//! # Tag write
+//! `vector_write_tag_to(dst)` writes each element's tag to an `i4` VRF tensor from a `Way8`
+//! intra-slice stage of a `Standalone` stream that never stashed (`Fresh`), moving the stream to the
+//! last intra-slice stage `TagWrite`.
 //!
 //! # Filter
-//! `vector_filter` is available after intra-slice stages and after inter-slice reduce
-//! (when `VeOrder::IntraFirst`). It applies VE-level branch filtering.
+//! `vector_filter_by_tag()` and `vector_filter_by_bitmap()` pack part of each slice into whole packets. They require `Way8` mode and the `Standalone` context.
 //!
 //! # VeOrder Tracking
 //! The `const VE_ORDER: VeOrder` parameter tracks which unit was entered first:
@@ -65,26 +78,34 @@ use crate::engine::vector::scalar::VeScalar;
 use crate::runtime::CurrentBackend;
 use crate::scalar::Scalar;
 use crate::tensor::Tensor;
-use crate::tensor::tu::{Position, TuTensor};
+use crate::tensor::tu::{FixedPackets, PendingTagWrite, Position, TimeExtent, TuTensor};
 
 /// A VE stream's five-axis mapping, which the operand impls name to say an operand is read at the
 /// stream's own partition. Public because those impls are, and their headers spell it out.
 pub type VeTensorShape<Chip, Cluster, Slice, Time, Packet> = m![{ Chip }, { Cluster }, { Slice }, { Time }, { Packet }];
 
-/// After the vector engine (`vector_final`).
-///
-/// Produced by [`vector_tensor::VectorTensor::vector_final`].
+/// Stream position after `vector_final()` closes the Vector Engine pipeline.
 #[derive(Debug)]
 pub struct PositionVectorFinal;
 
 impl Position for PositionVectorFinal {}
 
 /// Tensor after the vector engine (after `vector_final()`).
-pub type VectorFinalTensor<'l, const T: Tu, D, Chip, Cluster, Slice, Time, Packet, B = CurrentBackend> =
-    TuTensor<'l, { T }, PositionVectorFinal, D, Chip, Cluster, Slice, Time, Packet, B>;
+pub type VectorFinalTensor<
+    'l,
+    const T: Tu,
+    D,
+    Chip,
+    Cluster,
+    Slice,
+    Time,
+    Packet,
+    B = CurrentBackend,
+    E = FixedPackets,
+> = TuTensor<'l, { T }, PositionVectorFinal, D, Chip, Cluster, Slice, Time, Packet, B, E>;
 
-impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend>
-    VectorFinalTensor<'l, T, D, Chip, Cluster, Slice, Time, Packet, B>
+impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend, E: TimeExtent>
+    VectorFinalTensor<'l, T, D, Chip, Cluster, Slice, Time, Packet, B, E>
 {
     fn check_constraints() {
         constraints::assert_cluster_size::<Cluster>();
@@ -92,15 +113,33 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
         constraints::assert_packet_one_flit::<D, Packet>();
     }
 
-    #[doc(hidden)]
-    pub fn new(device: &'l mut TuContext<{ T }>, inner: Tensor<D, Self::Mapping, B>) -> Self {
+    /// The Vector Engine's output, with each slice's `time_extent` as the pipeline left it: all of
+    /// its packets, or a tag filter's prefix.
+    pub(crate) fn new_with_time_extent(
+        device: &'l mut TuContext<{ T }>,
+        inner: Tensor<D, Self::Mapping, B>,
+        time_extent: E,
+        tag_write: PendingTagWrite<'l>,
+    ) -> Self {
         Self::check_constraints();
 
         Self {
             device,
             inner,
+            time_extent,
             _position: PhantomData,
+            tag_write,
         }
+    }
+}
+
+impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M, B: Backend>
+    VectorFinalTensor<'l, T, D, Chip, Cluster, Slice, Time, Packet, B>
+{
+    /// A stream that starts at the Vector Engine's output, with no tag write, for examples.
+    #[doc(hidden)]
+    pub fn new(device: &'l mut TuContext<{ T }>, inner: Tensor<D, Self::Mapping, B>) -> Self {
+        Self::new_with_time_extent(device, inner, FixedPackets, PendingTagWrite::none())
     }
 }
 

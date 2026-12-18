@@ -38,17 +38,16 @@ furiosa-schedule-viewer --host 127.0.0.1 --port 9254
 
 ### Generate a Schedule JSON File
 
-[`--dump-schedule`](./kernel-optimizer.md#--dump-schedule-file) writes the compiled schedule to a JSON file.
+[`--emit schedule -o`](./kernel-optimizer.md#--emit-kind) writes the compiled schedule to a JSON file.
 It is available when compiling a single kernel with [`cargo furiosa-opt compile`](./kernel-optimizer.md#direct-compilation-cargo-furiosa-opt-compile):
 
 ```bash
 cargo furiosa-opt compile <device-function> \
-  --dump-schedule <path-to-json-file>
+  --exact --emit schedule -o <path-to-json-file>
 ```
 
 Provide the function name as the positional [filter](./kernel-optimizer.md#filter).
 If the function name is ambiguous, use the full Rust path, such as `kernel::gemm_kernel::gemm_kernel`.
-The command still emits the normal kernel artifacts.
 The JSON file is the input for the Schedule Viewer.
 
 ## Usage

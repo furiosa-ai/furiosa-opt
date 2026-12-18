@@ -4,7 +4,7 @@ use std::task::{Poll, Waker};
 
 use crate::arch::rngd;
 use crate::buffer::{Allocator, Buffer};
-use crate::driver::Driver;
+use crate::driver::{Driver, kernel};
 use crate::function::Launches;
 use crate::memory::{Kind, Usage};
 use crate::pinned::Registration;
@@ -53,6 +53,7 @@ impl Device {
                 launches: Arc::clone(&launches),
                 transfers: Arc::clone(&transfers),
                 driver: Arc::clone(&driver),
+                allocator: Arc::clone(&allocator),
             };
             return Ok(Self {
                 worker: Worker::spawn(work, unpark),
@@ -78,6 +79,11 @@ impl Device {
     ///   lets go of them; [`Error::OutOfMemory`] when no free span fits.
     pub fn alloc(&self, kind: Kind, len: usize) -> Result<Buffer> {
         self.allocator.alloc(kind, len)
+    }
+
+    /// Whether this device placed `buffer`; it refuses any other as [`Error::ForeignBuffer`].
+    pub fn owns(&self, buffer: &Buffer) -> bool {
+        buffer.belongs_to(&self.allocator)
     }
 
     /// Registers pinned host memory for firmware-issued DMA on every cluster.
@@ -170,6 +176,7 @@ impl Device {
             launches: Arc::clone(&self.launches),
             transfers: Arc::clone(&self.transfers),
             driver: Arc::clone(&self.driver),
+            allocator: Arc::clone(&self.allocator),
         }
     }
 
@@ -234,11 +241,12 @@ pub(crate) enum Contention {
     Wait,
 }
 
-/// The launches and transfers a device admitted.
+/// The launches and transfers a device admitted, and the allocator whose memory it reports.
 pub(crate) struct Work {
     launches: Arc<Launches>,
     transfers: Arc<Transfers>,
     driver: Arc<Driver>,
+    allocator: Arc<Allocator>,
 }
 
 impl Work {
@@ -286,6 +294,43 @@ impl Work {
     fn stop(&self) {
         self.driver.stop();
     }
+
+    /// Shows the driver the device memory the allocator holds now, for `furiosa-smi`.
+    fn report(&self) {
+        self.driver.report(&usage(&self.allocator, self.driver.share));
+    }
+}
+
+/// The allocator's memory per chip as the driver's page lays it out: DRAM outside the peer window
+/// and inside it apart, with the PEs' whole `share` of DRAM as the capacity.
+fn usage(allocator: &Allocator, share: usize) -> kernel::Usage {
+    let free = |kind| allocator.usage(kind).available;
+    // One chip has no peers, so all its DRAM is outside the window.
+    let (window, window_free) = match allocator.topology().chips {
+        1 => (0, 0),
+        _ => (allocator.capacity(Kind::DramShared), free(Kind::DramShared)),
+    };
+    let dram = allocator.capacity(Kind::Dram).saturating_sub(window);
+    let dram_free = free(Kind::Dram).saturating_sub(window_free);
+    let sram = allocator.capacity(Kind::Sram);
+    let sram_free = free(Kind::Sram);
+    let narrow = |bytes: usize| u32::try_from(bytes).unwrap_or(u32::MAX);
+    kernel::Usage {
+        dram_capacity: share.max(dram + window).saturating_sub(window) as u64,
+        dram_usage: dram.saturating_sub(dram_free) as u64,
+        dram_available: dram_free as u64,
+        shared_capacity: window as u64,
+        shared_usage: window.saturating_sub(window_free) as u64,
+        shared_available: window_free as u64,
+        sram_capacity: narrow(sram),
+        sram_usage: narrow(sram.saturating_sub(sram_free)),
+        sram_available: narrow(sram_free),
+        // TODO: report instruction memory once the runtime places it; no allocator holds it now.
+        inst_capacity: 0,
+        inst_usage: 0,
+        inst_available: 0,
+        ..Default::default()
+    }
 }
 
 /// A transfer admitted before a [`Device::synchronize`], which waits for its end.
@@ -299,3 +344,58 @@ enum Pending {
 /// Where a cluster's host descriptor table may start: `rngd::dma::Operand` stores the table
 /// address in 256-byte units.
 const TABLE_ALIGNMENT: usize = 256;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer::Ranges;
+
+    /// One chip shows all its DRAM outside the window; across chips, DRAM spilled into the window
+    /// counts there once, and the PEs' share sets the capacity.
+    #[test]
+    fn usage_splits_dram_at_the_peer_window() {
+        let single = Arc::new(Allocator::over(
+            Topology { chips: 1, pes: 8 },
+            Ranges::new(0..8192, 8192),
+        ));
+        let empty = usage(&single, 12288);
+        let dram = (empty.dram_capacity, empty.dram_usage, empty.dram_available);
+        assert_eq!(dram, (12288, 0, 8192));
+        let shared = (empty.shared_capacity, empty.shared_usage, empty.shared_available);
+        assert_eq!(shared, (0, 0, 0));
+        let _dram = single.alloc(Kind::Dram, 4096).unwrap();
+        let held = usage(&single, 12288);
+        assert_eq!((held.dram_usage, held.dram_available), (4096, 4096));
+
+        let multi = Arc::new(Allocator::over(
+            Topology { chips: 2, pes: 8 },
+            Ranges::new(0..8192, 4096),
+        ));
+        let empty = usage(&multi, 8192);
+        assert_eq!((empty.dram_capacity, empty.shared_capacity), (4096, 4096));
+        let local = multi.alloc(Kind::Dram, 4096).unwrap();
+        let spilled = multi.alloc(Kind::Dram, 1024).unwrap();
+        let shared = multi.alloc(Kind::DramShared, 1024).unwrap();
+        let held = usage(&multi, 8192);
+        assert_eq!((held.dram_usage, held.dram_available), (4096, 0));
+        assert_eq!((held.shared_usage, held.shared_available), (2048, 2048));
+        drop((local, spilled, shared));
+        let freed = usage(&multi, 8192);
+        assert_eq!((freed.dram_usage, freed.shared_usage), (0, 0));
+    }
+
+    /// SRAM in use is its capacity less what an allocation could still take.
+    #[test]
+    fn usage_counts_sram_residents() {
+        let allocator = Arc::new(Allocator::over(
+            Topology { chips: 1, pes: 8 },
+            Ranges::new(0..8192, 8192),
+        ));
+        let _resident = allocator.alloc(Kind::Sram, 512).unwrap();
+        let held = usage(&allocator, 8192);
+        let sram = allocator.capacity(Kind::Sram) - allocator.usage(Kind::Sram).available;
+        assert_eq!(held.sram_usage as usize, sram);
+        assert_eq!(held.sram_capacity - held.sram_available, held.sram_usage);
+        assert!(held.sram_usage >= 512);
+    }
+}

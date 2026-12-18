@@ -7,8 +7,9 @@
 // is defined, so it is registered here as well as in `furiosa-opt-std`.
 #![register_tool(furiosa_opt)]
 
-//! The VE branch vocabulary the eDSL and the compiler IR both speak: the guard types and the slot
-//! layout, so the compiler side can name them without depending on the eDSL's standard library.
+//! The VE vocabulary the eDSL and the compiler IR both speak: the tag-stage comparison, the guard
+//! types, the slot layout and the packet bitmap a bitmap filter keeps, so the compiler side can name
+//! them without depending on the eDSL's standard library.
 //!
 //! Only the vocabulary. Each side's own payloads stay where they are used.
 
@@ -17,7 +18,11 @@ use std::fmt::{self, Display, Formatter};
 use furiosa_opt_macro::primitive;
 use serde::{Deserialize, Serialize};
 
-/// One of the two groups Filter and pair mode split elements into: bit 3 of the execution id.
+mod collect_bitmap;
+
+pub use collect_bitmap::CollectBitmap;
+
+/// One of the two groups Filter and pair mode split elements into: bit 3 of the tag.
 ///
 /// A kernel names it to write [`TagGuard::group`], which is the supported way to gate a slot on a
 /// group without spelling the bit pattern out.
@@ -30,6 +35,16 @@ pub enum GroupId {
     One,
 }
 
+impl GroupId {
+    /// Returns the other group in a pair.
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Zero => Self::One,
+            Self::One => Self::Zero,
+        }
+    }
+}
+
 impl Display for GroupId {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
@@ -39,31 +54,31 @@ impl Display for GroupId {
     }
 }
 
-/// One element's execution id: four bits, so sixteen values.
+/// One element's tag: four bits, so sixteen values.
 ///
 /// A newtype because [`TagGuard::admits`] reads the low four bits and would otherwise silently alias
 /// a larger `u8` onto them -- `0x10` answering as `0x00`. Construction is the one place that can go
 /// wrong, so it is the one place that checks.
-// No `Ord`: an execution id is four independent bits, so ordering them would invite range comparisons
+// No `Ord`: a tag is four independent bits, so ordering them would invite range comparisons
 // that mean nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExecutionId(u8);
+pub struct TagBits(u8);
 
-impl ExecutionId {
+impl TagBits {
     const COUNT: u8 = 16;
 
-    /// The id `RAW` names. Out of range is a compile error, so a literal carries no fallback.
+    /// The tag `RAW` names. Out of range is a compile error, so a literal carries no fallback.
     ///
     /// The bound is a `const` block rather than a `const fn` returning `Option`, because a `const fn`
     /// runs at compile time only where the *caller* puts it in a const context: as an ordinary call it
     /// is an ordinary call. Taking the value as a const parameter moves the check to the definition,
     /// which is the shape `furiosa-opt-std`'s `constraints` module uses for the same reason.
     pub const fn new<const RAW: u8>() -> Self {
-        const { assert!(RAW < Self::COUNT, "an execution id is four bits, so 0..=15") };
+        const { assert!(RAW < Self::COUNT, "a tag is four bits, so 0..=15") };
         Self(RAW)
     }
 
-    /// The id `raw` names, or `None` if it does not fit in four bits.
+    /// The tag `raw` names, or `None` if it does not fit in four bits.
     ///
     /// For a value that is only known at run time -- a byte read out of a tag tensor. A literal should
     /// use [`new`](Self::new), which rejects an out-of-range one at compile time.
@@ -71,7 +86,12 @@ impl ExecutionId {
         if raw < Self::COUNT { Some(Self(raw)) } else { None }
     }
 
-    /// Every execution id, in order: what a claim about guards is checked against.
+    /// The tag's four bits.
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Every tag, in order: what a claim about guards is checked against.
     pub fn all() -> impl Iterator<Item = Self> {
         (0..Self::COUNT).map(Self)
     }
@@ -81,18 +101,107 @@ impl ExecutionId {
     }
 }
 
-impl Display for ExecutionId {
+impl Display for TagBits {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{:#06b}", self.0)
     }
 }
 
-/// Requirement on a single execution-id bit. [`Ignore`](BitReq::Ignore) is the default: the bit is not
-/// constrained, so a pattern of four `Ignore`s matches every initialized execution id.
+/// One comparison the tag stage runs against each element.
+///
+/// Each variant carries the boundary it compares against. The eDSL takes the stream's scalar as `B`,
+/// so the boundary is checked against it: on an `f32` stream `Cmp::Less(0.0)` compiles and
+/// `Cmp::Less(0)` does not.
+///
+/// The `*Abs` pair compares absolute values, as the device's branch unit does.
+#[primitive(ve::Cmp)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Cmp<B> {
+    /// Set the bit where the element equals the boundary.
+    Equal(B),
+    /// Set the bit where the element is less than the boundary.
+    Less(B),
+    /// Set the bit where the element is greater than the boundary.
+    Greater(B),
+    /// Set the bit where the element's absolute value is less than the boundary's absolute value.
+    LessAbs(B),
+    /// Set the bit where the element's absolute value is greater than the boundary's absolute
+    /// value.
+    GreaterAbs(B),
+    /// Always set the bit.
+    True,
+    /// Never set the bit.
+    False,
+}
+
+impl<B> Cmp<B> {
+    /// The same comparison with its boundary converted by `f`.
+    pub fn map<C>(self, f: impl FnOnce(B) -> C) -> Cmp<C> {
+        match self {
+            Self::Equal(boundary) => Cmp::Equal(f(boundary)),
+            Self::Less(boundary) => Cmp::Less(f(boundary)),
+            Self::Greater(boundary) => Cmp::Greater(f(boundary)),
+            Self::LessAbs(boundary) => Cmp::LessAbs(f(boundary)),
+            Self::GreaterAbs(boundary) => Cmp::GreaterAbs(f(boundary)),
+            Self::True => Cmp::True,
+            Self::False => Cmp::False,
+        }
+    }
+}
+
+impl<B: Display> Display for Cmp<B> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Equal(boundary) => write!(f, "={boundary}"),
+            Self::Less(boundary) => write!(f, "<{boundary}"),
+            Self::Greater(boundary) => write!(f, ">{boundary}"),
+            Self::LessAbs(boundary) => write!(f, "abs<{boundary}"),
+            Self::GreaterAbs(boundary) => write!(f, "abs>{boundary}"),
+            Self::True => write!(f, "true"),
+            Self::False => write!(f, "false"),
+        }
+    }
+}
+
+/// Reads the externally tagged form: a one-key map naming a variant with a boundary, or the bare name
+/// of `True` or `False`.
+impl<B: serde_lite::Deserialize> serde_lite::Deserialize for Cmp<B> {
+    fn deserialize(val: &serde_lite::Intermediate) -> Result<Self, serde_lite::Error> {
+        const WITH_BOUNDARY: [&str; 5] = ["Equal", "Less", "Greater", "LessAbs", "GreaterAbs"];
+        if let Some(variant) = val.as_str() {
+            return match variant {
+                "True" => Ok(Self::True),
+                "False" => Ok(Self::False),
+                _ if WITH_BOUNDARY.contains(&variant) => Err(serde_lite::Error::MissingEnumVariantContent),
+                _ => Err(serde_lite::Error::UnknownEnumVariant),
+            };
+        }
+        let obj = val
+            .as_map()
+            .ok_or_else(|| serde_lite::Error::invalid_value_static("enum variant"))?;
+        let boundary = |name| obj.get(name).map(B::deserialize);
+        if let Some(boundary) = boundary("Equal") {
+            boundary.map(Self::Equal)
+        } else if let Some(boundary) = boundary("Less") {
+            boundary.map(Self::Less)
+        } else if let Some(boundary) = boundary("Greater") {
+            boundary.map(Self::Greater)
+        } else if let Some(boundary) = boundary("LessAbs") {
+            boundary.map(Self::LessAbs)
+        } else if let Some(boundary) = boundary("GreaterAbs") {
+            boundary.map(Self::GreaterAbs)
+        } else {
+            Err(serde_lite::Error::UnknownEnumVariant)
+        }
+    }
+}
+
+/// Requirement on a single tag bit. [`Ignore`](BitReq::Ignore) is the default: the bit is not
+/// constrained, so a pattern of four `Ignore`s matches every initialized tag.
 ///
 /// The requirement is on the bit's *value*, not on a comparison having held: which comparison filled a
 /// bit is the tag mode's business, and a mode need not be comparing anything -- `AxisToggle` sets bit 3
-/// from the axis index, and bit 3 is the group either way. `Cmp` is where a comparison is named.
+/// from the axis index, and bit 3 is the group either way. [`Cmp`] is where a comparison is named.
 #[primitive(ve::BitReq)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, serde_lite::Deserialize)]
 pub enum BitReq {
@@ -111,14 +220,14 @@ impl Display for BitReq {
     }
 }
 
-/// Predicate gating one operand slot on the element's execution id.
+/// Predicate gating one operand slot on the element's tag.
 ///
-/// A pattern is one [`BitReq`] per execution-id bit, in bit order: `[bit0, bit1, bit2, bit3]`, the
-/// same order as the comparison array that produced the id (a `TagMode::Comparison` sets bit `i` from
+/// A pattern is one [`BitReq`] per tag bit, in bit order: `[bit0, bit1, bit2, bit3]`, the
+/// same order as the comparison array that produced the tag (a `TagMode::Comparison` sets bit `i` from
 /// comparison `i`). Bit 3 doubles as the [`GroupId`].
 ///
 /// Opaque, and canonical because of it: the spellings that mean the same thing are folded on the way
-/// in, so two guards are equal exactly when they admit the same execution ids and nothing downstream
+/// in, so two guards are equal exactly when they admit the same tags and nothing downstream
 /// has to normalize. Read the shape back with [`pattern`](Self::pattern) and
 /// [`as_group`](Self::as_group).
 ///
@@ -133,13 +242,13 @@ pub struct TagGuard(Repr);
 /// every value came through a constructor, and a public variant would be a way around them.
 ///
 /// There is no unconditional shape of its own, because a pattern constraining no bit already is one:
-/// `Matches([Ignore; 4])` admits every execution id. Two ways to spell one predicate would be two
+/// `Matches([Ignore; 4])` admits every tag. Two ways to spell one predicate would be two
 /// values to compare, which is what [`all`](TagGuard::all) returning this shape avoids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, serde_lite::Deserialize)]
 enum Repr {
-    /// Applies where the execution id satisfies the pattern.
+    /// Applies where the tag satisfies the pattern.
     Matches([BitReq; 4]),
-    /// Applies where the execution id does *not* satisfy the pattern.
+    /// Applies where the tag does *not* satisfy the pattern.
     NotMatches([BitReq; 4]),
 }
 
@@ -187,7 +296,7 @@ const fn is_unconstrained(bits: &[BitReq; 4]) -> bool {
 }
 
 impl TagGuard {
-    /// Applies to every element with an initialized execution id: the pass's `else`.
+    /// Applies to every element with an initialized tag: the pass's `else`.
     ///
     /// The pattern that constrains no bit, named. `matches([Ignore; 4])` is not merely equal to this,
     /// it is this.
@@ -196,17 +305,17 @@ impl TagGuard {
         Self(Repr::Matches([BitReq::Ignore; 4]))
     }
 
-    /// Applies where the execution id satisfies `bits`.
+    /// Applies where the tag satisfies `bits`.
     #[primitive(ve::TagGuard::matches)]
     pub const fn matches(bits: [BitReq; 4]) -> Self {
         Self(Repr::Matches(bits))
     }
 
-    /// Applies where the execution id does *not* satisfy `bits`.
+    /// Applies where the tag does *not* satisfy `bits`.
     ///
     /// Bit 3 has two values, so negating a pattern that constrains it alone names the other group, and is
     /// folded to the [`group`](Self::group) that builds it so lowering recognises either spelling.
-    /// Negating an unconstrained pattern is kept as it is: it admits no execution id, and the layout
+    /// Negating an unconstrained pattern is kept as it is: it admits no tag, and the layout
     /// checks report that dead slot against the kernel's own span.
     #[primitive(ve::TagGuard::not_matches)]
     pub const fn not_matches(bits: [BitReq; 4]) -> Self {
@@ -244,31 +353,31 @@ impl TagGuard {
         }
     }
 
-    /// Whether `exec_id` satisfies this guard: each constrained bit must match, and a negated pattern
+    /// Whether `tag` satisfies this guard: each constrained bit must match, and a negated pattern
     /// inverts the answer.
     #[inline]
-    pub fn admits(self, exec_id: ExecutionId) -> bool {
+    pub fn admits(self, tag: TagBits) -> bool {
         let Some((pattern, negate)) = self.pattern() else {
             return true;
         };
         let satisfied = pattern.iter().enumerate().all(|(bit, req)| match req {
-            BitReq::One => exec_id.bit(bit),
-            BitReq::Zero => !exec_id.bit(bit),
+            BitReq::One => tag.bit(bit),
+            BitReq::Zero => !tag.bit(bit),
             BitReq::Ignore => true,
         });
         satisfied != negate
     }
 
-    /// Whether no execution id satisfies this guard at all, which makes the slot dead: it is filled,
+    /// Whether no tag satisfies this guard at all, which makes the slot dead: it is filled,
     /// it costs a slot, and it can never fire.
     ///
-    /// Exactly one shape does this: a positive pattern always admits *some* id, so the only guard
+    /// Exactly one shape does this: a positive pattern always admits *some* tag, so the only guard
     /// admitting none is the negation of a pattern that matches everything.
     fn matches_nothing(&self) -> bool {
         matches!(self.pattern(), Some((bits, true)) if is_unconstrained(bits))
     }
 
-    /// Whether this guard applies to every element with an initialized execution id, which makes the
+    /// Whether this guard applies to every element with an initialized tag, which makes the
     /// slot a pass's last.
     ///
     /// Exactly [`all`](Self::all) does, which is the unconstrained pattern, which is the one
@@ -314,6 +423,7 @@ impl Display for TagGuard {
 
 /// The rhs slots one VE pass drives: three immediate registers and the register-file port, each
 /// `None` while unused and gated by its own [`TagGuard`].
+/// Immediate registers are filled from `reg0` in order; the rf port is independent.
 ///
 /// Slot order is match priority, not hardware register numbering: an element takes the first filled
 /// slot whose guard it satisfies -- first match, not every match, which the ISA specifies and the
@@ -481,21 +591,21 @@ impl<Reg, Port> BranchedOperand<Reg, Port> {
         [reg0, reg1, reg2, self.rf.as_ref().map(|(guard, _)| guard)]
     }
 
-    /// The first way this layout is ill-formed, or `Ok(())`.
-    ///
-    /// One place for the rules, because three have to apply them and cannot share a way of *reporting*:
-    /// the eDSL builder panics, the ViSA translator reports against the kernel's span, and lowering
-    /// returns an `eyre` error. Each wraps this [`SlotDefect`] in its own idiom.
-    ///
-    /// Checked in slot order, so the defect reported is the earliest a reader would find.
+    /// Reports the first slot-layout defect in slot order.
     pub fn validate(&self) -> Result<(), SlotDefect> {
         let guards = self.slot_guards();
         if guards.iter().all(Option::is_none) {
             return Err(SlotDefect::Empty);
         }
         let mut unconditional = None;
-        for (slot, guard) in Slot::ALL.into_iter().zip(guards) {
+        for (index, (slot, guard)) in Slot::ALL.into_iter().zip(guards).enumerate() {
             let Some(guard) = guard else { continue };
+            if let Slot::Imm(slot) = slot
+                && index > 0
+                && guards[index - 1].is_none()
+            {
+                return Err(SlotDefect::OutOfOrderImmediate { slot });
+            }
             if guard.matches_nothing() {
                 return Err(SlotDefect::DeadGuard { slot: Some(slot) });
             }
@@ -571,7 +681,7 @@ pub enum SlotDefect {
          nothing"
     )]
     Empty,
-    /// A guard admits no execution id, so what it gates can never fire. `slot` names the slot, or is
+    /// A guard admits no tag, so what it gates can never fire. `slot` names the slot, or is
     /// `None` for a unary node, whose guard gates the node itself.
     // The two cases read as different sentences rather than one with a hole in it, which no format
     // string spells, so this variant formats itself.
@@ -589,6 +699,12 @@ pub enum SlotDefect {
     /// Every immediate register is spoken for; a pass has three.
     #[error("this pass has no immediate register left: it has three, and they are all spoken for")]
     NoFreeImmediate,
+    /// An immediate skips an empty register before it.
+    #[error("immediate slot {slot} skips an empty register; fill immediates from reg0 in order")]
+    OutOfOrderImmediate {
+        /// The immediate slot filled out of order.
+        slot: ImmSlot,
+    },
     /// A slot follows an unconditional one, which already claims every element left over.
     #[error(
         "slot {unconditional} is unconditional, which claims every element the earlier guards left \
@@ -616,7 +732,7 @@ fn fmt_dead_guard(slot: &Option<Slot>, f: &mut Formatter<'_>) -> fmt::Result {
     };
     write!(
         f,
-        "{what}'s guard is satisfied by no execution id at all, so it would never fire{advice}"
+        "{what}'s guard is satisfied by no tag at all, so it would never fire{advice}"
     )
 }
 
@@ -734,7 +850,7 @@ pub enum Operands<Reg, Port> {
 /// The guard of a unary node being deserialized, refused where it is dead.
 ///
 /// The rule is [`Operands::validate`]'s, which is why it is asked rather than restated: a guard that
-/// admits no execution id makes the node it gates unreachable.
+/// admits no tag makes the node it gates unreachable.
 fn read_live_guard<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<TagGuard, D::Error> {
     let guard = TagGuard::deserialize(deserializer)?;
     // The payload types play no part in the unary rule, so any pair of them asks it.
@@ -828,7 +944,7 @@ where
 mod tests {
     use super::*;
 
-    /// Every execution id 0..16, checked against the mask compare written out by hand. Which bit each
+    /// Every tag 0..16, checked against the mask compare written out by hand. Which bit each
     /// [`BitReq`] constrains is the claim worth pinning: an off-by-one in the bit positions would still
     /// look plausible in isolation. Bit 3 is covered too, being the group bit as well.
     #[test]
@@ -836,16 +952,16 @@ mod tests {
         let pattern = [BitReq::One, BitReq::Zero, BitReq::Ignore, BitReq::One];
         let (yes, no) = (TagGuard::matches(pattern), TagGuard::not_matches(pattern));
         let group1 = TagGuard::group(GroupId::One);
-        for id in ExecutionId::all() {
+        for tag in TagBits::all() {
             // Against the mask written out by hand, not against each other: comparing the two forms
             // would pass with the bit positions wrong, since one is the other's negation by
             // construction.
-            let expected = id.bit(0) && !id.bit(1) && id.bit(3);
-            assert_eq!(yes.admits(id), expected, "matches @ {id}");
-            assert_eq!(no.admits(id), !expected, "not_matches @ {id}");
+            let expected = tag.bit(0) && !tag.bit(1) && tag.bit(3);
+            assert_eq!(yes.admits(tag), expected, "matches @ {tag}");
+            assert_eq!(no.admits(tag), !expected, "not_matches @ {tag}");
             // A group is bit 3 and nothing else, which is why `group` and the pattern spelling of it
             // are one value.
-            assert_eq!(group1.admits(id), id.bit(3), "group @ {id}");
+            assert_eq!(group1.admits(tag), tag.bit(3), "group @ {tag}");
         }
         assert_eq!(
             group1,
@@ -863,11 +979,11 @@ mod tests {
         );
     }
 
-    /// The constructors fold, so guards that admit the same execution ids *are* the same value and no
+    /// The constructors fold, so guards that admit the same tags *are* the same value and no
     /// caller has to normalize. Two spellings fold: an unconstrained positive pattern is
     /// [`TagGuard::all`], and a negation constraining the group bit alone is the other group.
     ///
-    /// Checked against the predicate itself -- equal ids admitted, over all sixteen -- rather than
+    /// Checked against the predicate itself -- equal tags admitted, over all sixteen -- rather than
     /// against a second copy of the folding rules.
     #[test]
     fn equal_predicates_are_equal_values() {
@@ -885,12 +1001,12 @@ mod tests {
         ];
         for (written, canonical) in folded {
             assert_eq!(written, canonical, "{written} should fold to {canonical}");
-            for id in ExecutionId::all() {
-                assert_eq!(written.admits(id), canonical.admits(id), "@ {id}");
+            for tag in TagBits::all() {
+                assert_eq!(written.admits(tag), canonical.admits(tag), "@ {tag}");
             }
         }
 
-        // The one negation with nothing to fold into: no execution id satisfies it, and it is kept as
+        // The one negation with nothing to fold into: no tag satisfies it, and it is kept as
         // it is so the layout checks can report the dead slot.
         assert_ne!(TagGuard::not_matches(ANY), TagGuard::all());
         assert!(TagGuard::not_matches(ANY).matches_nothing());
@@ -945,10 +1061,7 @@ mod tests {
     const REG0: Slot = Slot::Imm(ImmSlot::Reg0);
     const REG1: Slot = Slot::Imm(ImmSlot::Reg1);
 
-    /// One case per [`SlotDefect`] variant, each built the way that defect actually arises, plus the
-    /// shapes that are fine so the rules are not passing by refusing everything. This is the one place
-    /// the rules live -- the eDSL builder, the ViSA translator and lowering all report
-    /// what `validate` decides -- so it is the one place they are pinned.
+    /// Covers every slot-layout defect and valid operand layouts.
     #[test]
     fn reports_each_slot_defect() {
         type Layout = BranchedOperand<i32, i32>;
@@ -960,6 +1073,15 @@ mod tests {
 
         // `Empty`: an operand that drives nothing at all.
         assert_eq!(Layout::default().validate(), Err(SlotDefect::Empty));
+
+        assert_eq!(
+            Layout::try_from_slots([None, Some((bit0, 1)), None], None),
+            Err(SlotDefect::OutOfOrderImmediate { slot: ImmSlot::Reg1 })
+        );
+        assert_eq!(
+            Layout::try_from_slots([Some((bit0, 1)), None, Some((bit1, 2))], None),
+            Err(SlotDefect::OutOfOrderImmediate { slot: ImmSlot::Reg2 })
+        );
 
         // `DeadGuard` naming a slot: the slot is filled, it costs a slot, and it can never fire.
         assert_eq!(
@@ -1087,11 +1209,11 @@ mod tests {
     /// One filled slot, as the four named fields a `serde-lite` payload carries.
     fn one_filled_slot() -> serde_lite::Intermediate {
         let mut map = serde_lite::Map::new();
-        map.insert_with_static_key("reg0", serde_lite::Intermediate::None);
         map.insert_with_static_key(
-            "reg1",
+            "reg0",
             serde_lite::Intermediate::Array(vec![unconditional_guard(), 7i64.into()]),
         );
+        map.insert_with_static_key("reg1", serde_lite::Intermediate::None);
         map.insert_with_static_key("reg2", serde_lite::Intermediate::None);
         map.insert_with_static_key("rf", serde_lite::Intermediate::None);
         serde_lite::Intermediate::Map(map)
@@ -1103,7 +1225,7 @@ mod tests {
     #[test]
     fn the_serde_lite_shape_is_the_named_slots() {
         let operand: BranchedOperand<i32, i32> =
-            BranchedOperand::from_slots([None, Some((TagGuard::all(), 7)), None], None);
+            BranchedOperand::from_slots([Some((TagGuard::all(), 7)), None, None], None);
         assert_eq!(
             <BranchedOperand<i32, i32> as serde_lite::Deserialize>::deserialize(&one_filled_slot()).unwrap(),
             operand
@@ -1143,7 +1265,7 @@ mod tests {
             <Operands<i32, i32> as serde_lite::Deserialize>::deserialize(&serde_lite::Intermediate::Map(binary))
                 .unwrap(),
             Operands::Binary(BranchedOperand::from_slots(
-                [None, Some((TagGuard::all(), 7)), None],
+                [Some((TagGuard::all(), 7)), None, None],
                 None
             ))
         );
@@ -1154,6 +1276,22 @@ mod tests {
             <Operands<i32, i32> as serde_lite::Deserialize>::deserialize(&serde_lite::Intermediate::Map(unary))
                 .unwrap(),
             Operands::Unary(TagGuard::all())
+        );
+    }
+
+    /// [`Cmp`] is externally tagged: a one-key map for a variant with a boundary, a bare name for one
+    /// without, the two paths through the impl.
+    #[test]
+    fn serde_lite_cmp_is_externally_tagged() {
+        let mut less = serde_lite::Map::new();
+        less.insert_with_static_key("Less", 7i64.into());
+        assert_eq!(
+            <Cmp<i32> as serde_lite::Deserialize>::deserialize(&serde_lite::Intermediate::Map(less)).unwrap(),
+            Cmp::Less(7)
+        );
+        assert_eq!(
+            <Cmp<i32> as serde_lite::Deserialize>::deserialize(&"True".into()).unwrap(),
+            Cmp::True
         );
     }
 }

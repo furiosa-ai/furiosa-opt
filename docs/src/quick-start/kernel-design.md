@@ -10,12 +10,12 @@ This pattern covers residual and bias addition.
 
 #### Data Movement
 
-Move the vector from HBM to DM, stream each DM slice through Fetch, Collect, the Vector Engine, and Commit, and move the result from DM back to HBM.
+Move the vector from DRAM to DM, stream each DM slice through Fetch, Collect, the Vector Engine, and Commit, and move the result from DM back to DRAM.
 
 ```mermaid
 flowchart TB
-    HOST[Host] <-->|PCIe DMA| HBM[(HBM)]
-    HBM <-->|Tensor DMA| DM[(DM)]
+    HOST[Host] <-->|PCIe DMA| DRAM[(DRAM)]
+    DRAM <-->|Tensor DMA| DM[(DM)]
 
     subgraph TU[Tensor Unit]
         direction TB
@@ -41,7 +41,7 @@ Device source: `src/kernel/constant_add_kernel.rs`.
 
 #### Host Program and Oracle
 
-The host program creates input, uploads it to HBM, launches the device function, and compares the result with the host equation in its test.
+The host program creates input, uploads it to DRAM, launches the device function, and compares the result with the host equation in its test.
 
 Base-template host program and oracle: `src/constant_add.rs`.
 
@@ -55,7 +55,7 @@ TCP has four nested hardware levels.
 
 | Level | Count (RNGD) | Role |
 |-------|--------------|------|
-| `Chip` | System-dependent | Top-level unit that holds HBM. |
+| `Chip` | System-dependent | Top-level unit that holds DRAM. |
 | `Cluster` | Two per chip | Group of 256 slices. |
 | `Slice` | 256 per cluster | One Tensor Unit. |
 | `Lane` | Eight per slice | One row of the Contraction Engine MAC array. |
@@ -78,12 +78,12 @@ A tiled kernel uses them together, as in `m![B / 2048 = 1 # 2, B % 2048]`, which
 See [Tiling](../mapping-tensors/mapping-expressions.md#tiling) for the general rule.
 
 Tensor Unit tensors also use `Time` for pipeline iterations and `Packet` for elements within an iteration.
-The Tensor Unit pipeline is Fetch → Switch → Collect → Contraction → Vector → Cast → Transpose → Commit.
+The Tensor Unit pipeline is Fetch → Switch → Collect → Contraction → Vector → Transpose → Commit.
 The Switch Engine connects slices while most stages operate independently within a slice.
 
 | Type | Location | Capacity (RNGD) | Role |
 |------|----------|-----------------|------|
-| `HbmTensor` | On-package | 48 GB and 1.5 TB/s | Long-term weight and activation storage. |
+| `DramTensor` | On-package | 48 GB and 1.5 TB/s | Long-term weight and activation storage. |
 | `DmTensor` | On-chip SRAM | 256 MB total and 512 KB per slice | Primary working memory. |
 | `SpmTensor` | On-chip scratchpad | 4 KB per PE and four PEs per cluster | Staging for small, reread values such as gather indices. |
 | `TrfTensor` | On-chip SRAM | 8 KB per lane and eight lanes per slice | Contraction Engine register file. |
@@ -108,8 +108,8 @@ The two DM regions must not overlap.
 
 ```mermaid
 flowchart TB
-    LHS_HBM[(lhs HBM)] -->|Tensor DMA| LHS_DM[(lhs DM)]
-    RHS_HBM[(rhs HBM)] -->|Tensor DMA| RHS_DM[(rhs DM)]
+    LHS_DRAM[(lhs DRAM)] -->|Tensor DMA| LHS_DM[(lhs DM)]
+    RHS_DRAM[(rhs DRAM)] -->|Tensor DMA| RHS_DM[(rhs DM)]
 
     subgraph sub[sub context]
         direction LR
@@ -125,7 +125,7 @@ flowchart TB
     LHS_DM --> mFE
     VRF --> VE
     CM --> OUT_DM[(result DM)]
-    OUT_DM -->|Tensor DMA| OUT_HBM[(HBM)]
+    OUT_DM -->|Tensor DMA| OUT_DRAM[(DRAM)]
 ```
 
 Every device kernel has `device.main` and `device.sub` execution contexts on separate hardware resources.
@@ -173,7 +173,7 @@ Both operands feed the per-lane multiplier.
 `.contract_packet()` reduces products spatially through the hardware reduction tree.
 `.contract_time::<m![1]>()` accumulates across time and produces one scalar per slice.
 `.contract_lane()` folds the lanes, which is trivial when `Lane = m![1]`.
-`.cast()` converts the `f32` accumulator to `bf16`.
+`.vector_cast()` converts the `f32` accumulator to `bf16`.
 
 Contraction performs multiply-and-accumulate over many terms and needs a widened type.
 Contraction widens `i4` and `i8` to `i32`, and it widens `fp8` and `bf16` to `f32`.

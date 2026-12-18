@@ -11,4 +11,4 @@ The remaining pages explain design choices; verify their code against the curren
 | Need | Start with | Technical focus |
 |------|------------|----------------------------|
 | Qwen3 decoder step | [Case Study: Transformer](./transformer.md) | Model mental model, baseline kernel map, decode-only boundaries, portable oracle, and schedule data from the current transformer example. |
-| Runtime loop-body skipping | [Case Study: Skip Loop Bodies at Runtime](./skip-loop-bodies-at-runtime.md) | Load an HBM scalar and guard work inside a statically bounded loop. |
+| Runtime loop-body skipping | [Case Study: Skip Loop Bodies at Runtime](./skip-loop-bodies-at-runtime.md) | Load a DRAM scalar and guard work inside a statically bounded loop. |

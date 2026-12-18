@@ -173,6 +173,13 @@ impl Allocation for Buffer {
         })
     }
 
+    fn join(&self, next: &Self) -> Option<Self> {
+        (Arc::ptr_eq(&self.memory, &next.memory) && self.bytes.end == next.bytes.start).then(|| Self {
+            memory: Arc::clone(&self.memory),
+            bytes: self.bytes.start..next.bytes.end,
+        })
+    }
+
     /// A host launch writes before it returns, so its bytes are ready at once.
     fn ready(&self) -> impl Future<Output = Result<(), Error>> + Send + use<> {
         std::future::ready(Ok(()))
@@ -183,7 +190,7 @@ impl Allocation for Buffer {
 mod tests {
     use super::*;
     use crate::backend::Cpu;
-    use crate::runtime::{Access, Device, HbmBuffer, Topology};
+    use crate::runtime::{Access, Device, DramBuffer, Topology};
 
     fn whole(bytes: Range<usize>) -> Region {
         Region { chips: 0b11, bytes }
@@ -200,7 +207,7 @@ mod tests {
         let device = Device::<Cpu>::new(Topology { chips: 1, pes: 8 }).unwrap();
         let usage = || device.memory().usage();
         let free = usage().available;
-        let [_first, second, _third] = [(); 3].map(|()| HbmBuffer::alloc(&device, 1).unwrap());
+        let [_first, second, _third] = [(); 3].map(|()| DramBuffer::alloc(&device, 1).unwrap());
         assert_eq!(free - usage().available, 3 * 512);
         drop(second);
         assert_eq!(usage().available - usage().largest, 512);

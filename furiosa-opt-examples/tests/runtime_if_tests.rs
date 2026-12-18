@@ -13,9 +13,9 @@ fn input_host() -> HostTensor<i32, m![W]> {
 async fn test_runtime_if_two_outputs() -> eyre::Result<()> {
     let mut device = Device::new(runtime_if_two_outputs.topology())?;
     let input = input_host();
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let (out_then, out_else) = launch(runtime_if_two_outputs, (&mut device, &input_hbm)).await?;
+    let (out_then, out_else) = launch(runtime_if_two_outputs, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),
@@ -34,9 +34,9 @@ async fn test_runtime_if_two_outputs() -> eyre::Result<()> {
 async fn test_runtime_if_chain() -> eyre::Result<()> {
     let mut device = Device::new(runtime_if_chain.topology())?;
     let input = input_host();
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(runtime_if_chain, (&mut device, &input_hbm)).await?;
+    let out = launch(runtime_if_chain, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 23).into_vec(),
@@ -51,9 +51,9 @@ async fn test_runtime_if_chain() -> eyre::Result<()> {
 async fn test_runtime_if_const() -> eyre::Result<()> {
     let mut device = Device::new(runtime_if_const.topology())?;
     let input = input_host();
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(runtime_if_const, (&mut device, &input_hbm)).await?;
+    let out = launch(runtime_if_const, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),

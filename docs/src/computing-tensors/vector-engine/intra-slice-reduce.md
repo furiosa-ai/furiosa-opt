@@ -32,7 +32,7 @@ axes![A = 512, R = 16];
 
 // R in Time → temporal accumulation. Packet is non-reduce.
 fn reduce_time<'l, const T: Tu>(
-    input: VectorBranchTensor<'l, T, i32, m![1], m![1 # 2], m![A / 2], m![R], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
+    input: VectorTagTensor<'l, T, i32, m![1], m![1 # 2], m![A / 2], m![R], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
 ) -> VectorIntraSliceReduceTensor<'l, T, i32, m![1], m![1 # 2], m![A / 2], m![1], m![A % 2 # 4], Fresh, { stage::VeOrder::IntraFirst }>
 {
     input
@@ -46,7 +46,7 @@ fn reduce_time<'l, const T: Tu>(
 # fn main() -> Result<(), Error> {
 # let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
 # 
-# let i: VectorBranchTensor<'_, _, i32, m![1], m![1 # 2], m![A / 2], m![R], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, i32, m![1], m![1 # 2], m![A / 2], m![R], m![A % 2 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let _o = reduce_time(i);
 #
 # Ok(())
@@ -66,7 +66,7 @@ axes![A = 512, R = 4];
 
 // R in Packet → tree reduce within flit.
 fn reduce_packet<'l, const T: Tu>(
-    input: VectorBranchTensor<'l, T, f32, m![1], m![1 # 2], m![A / 2], m![A % 2], m![R # 8], Fresh, { stage::VeOrder::IntraFirst }>,
+    input: VectorTagTensor<'l, T, f32, m![1], m![1 # 2], m![A / 2], m![A % 2], m![R # 8], Fresh, { stage::VeOrder::IntraFirst }>,
 ) -> VectorIntraSliceReduceTensor<'l, T, f32, m![1], m![1 # 2], m![A / 2], m![A % 2], m![1 # 4], Fresh, { stage::VeOrder::IntraFirst }>
 {
     input
@@ -80,7 +80,7 @@ fn reduce_packet<'l, const T: Tu>(
 # fn main() -> Result<(), Error> {
 # let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
 # 
-# let i: VectorBranchTensor<'_, _, f32, m![1], m![1 # 2], m![A / 2], m![A % 2], m![R # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, f32, m![1], m![1 # 2], m![A / 2], m![A % 2], m![R # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let _o = reduce_packet(i);
 #
 # Ok(())
@@ -102,7 +102,7 @@ axes![A = 256, R = 16];
 // R % 4 in Packet → spatial tree reduce
 // R / 4 in Time → temporal accumulation
 fn reduce_time_packet<'l, const T: Tu>(
-    input: VectorBranchTensor<'l, T, f32, m![1], m![1 # 2], m![A], m![R / 4], m![R % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
+    input: VectorTagTensor<'l, T, f32, m![1], m![1 # 2], m![A], m![R / 4], m![R % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
 ) -> VectorIntraSliceReduceTensor<'l, T, f32, m![1], m![1 # 2], m![A], m![1], m![1 # 4], Fresh, { stage::VeOrder::IntraFirst }>
 {
     input
@@ -116,7 +116,7 @@ fn reduce_time_packet<'l, const T: Tu>(
 # fn main() -> Result<(), Error> {
 # let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
 # 
-# let i: VectorBranchTensor<'_, _, f32, m![1], m![1 # 2], m![A], m![R / 4], m![R % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, f32, m![1], m![1 # 2], m![A], m![R / 4], m![R % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let _o = reduce_time_packet(i);
 #
 # Ok(())
@@ -138,7 +138,7 @@ axes![R = 13];
 
 // R split across all three: Slice (groups of 8), Time (pairs within group), Packet (4 elements).
 fn reduce_slice_time_packet<'l, const T: Tu>(
-    input: VectorBranchTensor<'l, T, i32, m![1], m![1 # 2], m![R # 32 / 8 # 256], m![R # 32 / 4 % 2], m![R # 32 % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
+    input: VectorTagTensor<'l, T, i32, m![1], m![1 # 2], m![R # 32 / 8 # 256], m![R # 32 / 4 % 2], m![R # 32 % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
 ) -> VectorIntraSliceReduceTensor<'l, T, i32, m![1], m![1 # 2], m![R # 32 / 8 # 256], m![1], m![1 # 4], Fresh, { stage::VeOrder::IntraFirst }>
 {
     input
@@ -152,7 +152,7 @@ fn reduce_slice_time_packet<'l, const T: Tu>(
 # fn main() -> Result<(), Error> {
 # let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
 # 
-# let i: VectorBranchTensor<'_, _, i32, m![1], m![1 # 2], m![R # 32 / 8 # 256], m![R # 32 / 4 % 2], m![R # 32 % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, i32, m![1], m![1 # 2], m![R # 32 / 8 # 256], m![R # 32 / 4 % 2], m![R # 32 % 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let _o = reduce_slice_time_packet(i);
 #
 # Ok(())
@@ -179,7 +179,7 @@ For example:
 # use furiosa_opt_std::prelude::*;
 # axes![A = 6, B = 16, R = 16];
 fn invalid_too_many_slots<'l, const T: Tu>(
-    input: VectorBranchTensor<'l, T, i32, m![1], m![1 # 2], m![A / 3 # 256], m![R, A % 3, B % 4], m![B / 4 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
+    input: VectorTagTensor<'l, T, i32, m![1], m![1 # 2], m![A / 3 # 256], m![R, A % 3, B % 4], m![B / 4 # 8], Fresh, { stage::VeOrder::IntraFirst }>,
 ) -> VectorIntraSliceReduceTensor<'l, T, i32, m![1], m![1 # 2], m![A / 3 # 256], m![A % 3, B % 4], m![B / 4], Fresh, { stage::VeOrder::IntraFirst }>
 {
     input
@@ -196,7 +196,7 @@ fn invalid_too_many_slots<'l, const T: Tu>(
 # fn main() -> Result<(), Error> {
 # let mut device = Device::new(Topology { chips: 1, pes: 8 })?;
 # 
-# let i: VectorBranchTensor<'_, _, i32, m![1], m![1 # 2], m![A / 3 # 256], m![R, A % 3, B % 4], m![B / 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorBranchTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
+# let i: VectorTagTensor<'_, _, i32, m![1], m![1 # 2], m![A / 3 # 256], m![R, A % 3, B % 4], m![B / 4 # 8], Fresh, { stage::VeOrder::IntraFirst }> = VectorTagTensor::new(&mut device.main, Tensor::zero(), TagMode::Zero);
 # let _o = invalid_too_many_slots(i);
 #
 # Ok(())
@@ -209,6 +209,8 @@ The 4 Packet elements per flit pick one of two paths:
 
 - `OutPacket = Packet`: elements pass through unreduced. 4 outputs per cycle, each accumulated independently over `Time`.
 - `OutPacket = m![1 # 4]`: elements collapse to a single value via a 2-level tree `op(op(a, b), op(c, d))`. 1 output per cycle plus 3 padding positions.
+
+A tag-guarded op after the reduction reads, in each output lane, that lane's own tag from the last flit the output reduces; under `OutPacket = m![1 # 4]`, that is lane 0's tag.
 
 <a id="padding-strategy"></a>
 

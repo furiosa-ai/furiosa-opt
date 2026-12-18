@@ -12,9 +12,9 @@ use furiosa_opt_std::prelude::*;
 async fn test_one_pe_add() -> eyre::Result<()> {
     let mut device = Device::new(one_pe_add.topology())?;
     let input = HostTensor::<i32, m![P1]>::from_vec((0..<m![P1]>::SIZE as i32).collect::<Vec<_>>());
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(one_pe_add, (&mut device, &input_hbm)).await?;
+    let out = launch(one_pe_add, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),
@@ -29,9 +29,9 @@ async fn test_one_pe_add() -> eyre::Result<()> {
 async fn test_two_pe_add() -> eyre::Result<()> {
     let mut device = Device::new(two_pe_add.topology())?;
     let input = HostTensor::<i32, m![P2]>::from_vec((0..<m![P2]>::SIZE as i32).collect::<Vec<_>>());
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(two_pe_add, (&mut device, &input_hbm)).await?;
+    let out = launch(two_pe_add, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),
@@ -46,9 +46,9 @@ async fn test_two_pe_add() -> eyre::Result<()> {
 async fn test_four_pe_add() -> eyre::Result<()> {
     let mut device = Device::new(four_pe_add.topology())?;
     let input = HostTensor::<i32, m![P4]>::from_vec((0..<m![P4]>::SIZE as i32).collect::<Vec<_>>());
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(four_pe_add, (&mut device, &input_hbm)).await?;
+    let out = launch(four_pe_add, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),
@@ -63,9 +63,9 @@ async fn test_four_pe_add() -> eyre::Result<()> {
 async fn test_eight_pe_add() -> eyre::Result<()> {
     let mut device = Device::new(eight_pe_add.topology())?;
     let input = HostTensor::<i32, m![P8]>::from_vec((0..<m![P8]>::SIZE as i32).collect::<Vec<_>>());
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(eight_pe_add, (&mut device, &input_hbm)).await?;
+    let out = launch(eight_pe_add, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),
@@ -80,9 +80,9 @@ async fn test_eight_pe_add() -> eyre::Result<()> {
 async fn test_two_chip_add() -> eyre::Result<()> {
     let mut device = Device::new(two_chip_add.topology())?;
     let input = HostTensor::<i32, m![P2C]>::from_vec((0..<m![P2C]>::SIZE as i32).collect::<Vec<_>>());
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(two_chip_add, (&mut device, &input_hbm)).await?;
+    let out = launch(two_chip_add, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),
@@ -97,9 +97,9 @@ async fn test_two_chip_add() -> eyre::Result<()> {
 async fn test_four_chip_add() -> eyre::Result<()> {
     let mut device = Device::new(four_chip_add.topology())?;
     let input = HostTensor::<i32, m![P4C]>::from_vec((0..<m![P4C]>::SIZE as i32).collect::<Vec<_>>());
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(four_chip_add, (&mut device, &input_hbm)).await?;
+    let out = launch(four_chip_add, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().map(|x| x + 1).into_vec(),

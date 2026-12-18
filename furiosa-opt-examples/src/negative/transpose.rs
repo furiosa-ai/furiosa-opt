@@ -10,8 +10,8 @@ axes![P = 64, A = 16, C = 32];
 #[device(chip = 1, pe = 1)]
 pub fn transpose_i4_doubled_tu(
     device: &mut Device,
-    input: &HbmTensor<i4, Chip, m![P, A, C]>,
-) -> HbmTensor<i4, Chip, m![P, C, A]> {
+    input: &DramTensor<i4, Chip, m![P, A, C]>,
+) -> DramTensor<i4, Chip, m![P, C, A]> {
     let input_dm: DmTensor<i4, Chip, Cluster, m![P], m![A, C]> = input.to_dm(&mut device.tdma);
 
     let output_dm: DmTensor<i4, Chip, Cluster, m![P], m![C, A]> = device
@@ -23,5 +23,5 @@ pub fn transpose_i4_doubled_tu(
         .commit_trim::<m![A]>()
         .commit();
 
-    output_dm.to_hbm(&mut device.tdma)
+    output_dm.to_dram(&mut device.tdma)
 }

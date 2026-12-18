@@ -1,9 +1,10 @@
-//! VRF-operand verification: what the VRF indexer can address for one VE access.
+//! VRF operand and tag verification: what the VRF indexer can address for one VE access, and which
+//! VRF tag a stream can read or write.
 //!
-//! One access is `Packet` elements per way (8 in `Way8`, 4 in `Way4`) and comes from ONE indexer
-//! step: a broadcast (one address for every lane) or `Packet` consecutive cells. The backend checks
-//! it again, as an internal error. The second rule, that the stream match every named axis of the
-//! operand, is the DSL's own policy.
+//! For an operand, one access is `Packet` elements per way (8 in `Way8`, 4 in `Way4`) and comes
+//! from ONE indexer step: a broadcast (one address for every lane) or `Packet` consecutive cells.
+//! The backend checks it again, as an internal error. The second rule, that the stream match every
+//! named axis of the operand, is the DSL's own policy.
 
 use furiosa_mapping::{Mapping, MappingExt, SequencerError, SequencerMode, sequence};
 
@@ -59,8 +60,28 @@ pub enum VrfOperandError {
     },
 }
 
-/// Inputs used to validate a VRF operand access.
-pub struct VrfOperandInput {
+/// Why a stream cannot read or write a VRF tag.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum VrfTagError {
+    /// The VRF holds one word of tags per flit, so the stream must carry one flit per packet.
+    #[error(
+        "a VRF tag holds one word of {ONE_FLIT_ELEMENTS} tags per flit, but the tagged stream's \
+         packet {stream_packet} has {} elements",
+        stream_packet.size()
+    )]
+    PacketWidth { stream_packet: Mapping },
+    /// The branch unit reads and the logger writes tag words in flit order, so the tag must lay
+    /// them out as the stream does.
+    #[error(
+        "VRF tag {vrf_element} does not match the tagged stream's mapping {stream} (both normalized): \
+         a tag's `Element` must equal the stream's `Time` x `Packet`, element order included"
+    )]
+    Mismatch { vrf_element: Mapping, stream: Mapping },
+}
+
+/// A VRF tensor's `Element` with the `Time` and `Packet` of the stream that reads or writes it: the
+/// input of [`config_vrf_operand`] and [`config_vrf_tag`].
+pub struct VrfStreamInput {
     pub vrf_element: Mapping,
     pub stream_time: Mapping,
     pub stream_packet: Mapping,
@@ -71,8 +92,8 @@ pub struct VrfOperandInput {
 /// Indexability asks about the packet alone, since the access IS the packet: cutting the operand at
 /// the access width would assume it steps once per stream position, which `m![A / 16]` under a
 /// stream over `m![A]` does not.
-pub fn config_vrf_operand(input: VrfOperandInput) -> Result<(), VrfOperandError> {
-    let VrfOperandInput {
+pub fn config_vrf_operand(input: VrfStreamInput) -> Result<(), VrfOperandError> {
+    let VrfStreamInput {
         vrf_element,
         stream_time,
         stream_packet,
@@ -111,6 +132,27 @@ pub fn config_vrf_operand(input: VrfOperandInput) -> Result<(), VrfOperandError>
             SequencerError::InputBottomPadding => UnreadableCause::WriteHole,
         })
     })?;
+    Ok(())
+}
+
+/// Judges whether a stream can read or write a VRF tag: each packet must be one flit, as the VRF
+/// holds one word of tags per flit, and the tag's `Element` must equal the stream's `Time` x
+/// `Packet` after normalization, element order included. Unlike an operand, a tag does not
+/// broadcast.
+pub fn config_vrf_tag(input: VrfStreamInput) -> Result<(), VrfTagError> {
+    let VrfStreamInput {
+        vrf_element,
+        stream_time,
+        stream_packet,
+    } = input;
+    if stream_packet.size() != ONE_FLIT_ELEMENTS {
+        return Err(VrfTagError::PacketWidth { stream_packet });
+    }
+    let vrf_element = vrf_element.normalize();
+    let stream = stream_time.pair(stream_packet).normalize();
+    if vrf_element != stream {
+        return Err(VrfTagError::Mismatch { vrf_element, stream });
+    }
     Ok(())
 }
 
@@ -212,7 +254,7 @@ mod tests {
     /// base. Returns the verdict, so a rejection test pins the error too.
     #[track_caller]
     fn assert_verdict<Element: M, Time: M, Packet: M>(legal: bool) -> Result<(), VrfOperandError> {
-        let verdict = config_vrf_operand(VrfOperandInput {
+        let verdict = config_vrf_operand(VrfStreamInput {
             vrf_element: Element::to_value(),
             stream_time: Time::to_value(),
             stream_packet: Packet::to_value(),
@@ -387,7 +429,7 @@ mod tests {
     /// readable.
     #[test]
     fn write_hole_operand_rejects() {
-        let error = config_vrf_operand(VrfOperandInput {
+        let error = config_vrf_operand(VrfStreamInput {
             vrf_element: <m![G #{!} 8]>::to_value(),
             stream_time: <m![1]>::to_value(),
             stream_packet: <m![G #{!} 8]>::to_value(),
@@ -403,6 +445,31 @@ mod tests {
             ),
             "{error}"
         );
+    }
+
+    /// A tag needs one-flit packets, and its element must be the stream's `Time` x `Packet` up to
+    /// normalization, order and padding included, and does not broadcast.
+    #[test]
+    fn tag_element_matches_the_stream_in_order() {
+        let tag = |vrf_element, stream_time, stream_packet| {
+            config_vrf_tag(VrfStreamInput {
+                vrf_element,
+                stream_time,
+                stream_packet,
+            })
+        };
+        assert!(tag(<m![H]>::to_value(), <m![H / 8]>::to_value(), <m![H % 8]>::to_value()).is_ok());
+        let narrow = tag(<m![G, P]>::to_value(), <m![G]>::to_value(), <m![P]>::to_value());
+        assert!(matches!(narrow, Err(VrfTagError::PacketWidth { .. })), "{narrow:?}");
+        for (element, time, packet) in [
+            (<m![D, G]>::to_value(), <m![G]>::to_value(), <m![D]>::to_value()),
+            (<m![D]>::to_value(), <m![D, H / 8]>::to_value(), <m![H % 8]>::to_value()),
+            (<m![G, P]>::to_value(), <m![G]>::to_value(), <m![P # 8]>::to_value()),
+            (<m![G, D]>::to_value(), <m![G # 8]>::to_value(), <m![D]>::to_value()),
+        ] {
+            let mismatch = tag(element, time, packet);
+            assert!(matches!(mismatch, Err(VrfTagError::Mismatch { .. })), "{mismatch:?}");
+        }
     }
 
     /// An operand the stream reads only half of is refused rather than half-read.

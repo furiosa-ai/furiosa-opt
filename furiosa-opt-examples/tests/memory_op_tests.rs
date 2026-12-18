@@ -6,11 +6,11 @@ use rand::rngs::SmallRng;
 #[tokio::test]
 async fn test_dm_relayout() -> eyre::Result<()> {
     let mut device = Device::new(dm_relayout.topology())?;
-    let hbm: HbmTensor<i32, m![1], m![A, B]> =
+    let dram: DramTensor<i32, m![1], m![A, B]> =
         HostTensor::<i32, m![A, B]>::from_vec((0..256 * 4096).collect::<Vec<_>>())
-            .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+            .to_dram::<m![1], m![A, B]>(&mut device.pdma)
             .await?;
-    launch(dm_relayout, (&mut device, &hbm)).await?;
+    launch(dm_relayout, (&mut device, &dram)).await?;
 
     Ok(())
 }
@@ -22,7 +22,7 @@ async fn test_commit_view_bottom_pad() -> eyre::Result<()> {
 
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![T, Q % 56 = 8]>::rand(&mut rng)
-        .to_hbm::<m![1], m![T, Q % 56 = 8]>(&mut device.pdma)
+        .to_dram::<m![1], m![T, Q % 56 = 8]>(&mut device.pdma)
         .await?;
 
     launch(commit_view_bottom_pad, (&mut device, &input)).await?;

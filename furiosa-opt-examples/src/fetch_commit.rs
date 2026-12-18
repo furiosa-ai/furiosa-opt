@@ -10,8 +10,8 @@ type Cluster = m![1 # 2];
 #[device(chip = 1)]
 pub fn fetch_commit_simple(
     device: &mut Device,
-    input: &HbmTensor<i8, m![1], m![A, B]>,
-) -> HbmTensor<i32, m![1], m![B, A]> {
+    input: &DramTensor<i8, m![1], m![A, B]>,
+) -> DramTensor<i32, m![1], m![B, A]> {
     // Element's innermost axis must match the source's innermost (B, stride 1) so that the
     // DMA tail contains the full B axis (8 × i8 = 8 bytes), satisfying min_align = 8.
     let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]>(&mut device.tdma);
@@ -25,5 +25,5 @@ pub fn fetch_commit_simple(
         .commit_trim::<m![B]>()
         .commit();
 
-    fetch_and_commit_tensor.to_hbm(&mut device.tdma)
+    fetch_and_commit_tensor.to_dram(&mut device.tdma)
 }

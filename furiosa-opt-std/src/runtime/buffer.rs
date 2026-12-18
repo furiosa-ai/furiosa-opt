@@ -7,17 +7,18 @@ use crate::Error;
 use crate::backend::{Allocation, Backend, Runtime};
 use crate::runtime::{CurrentBackend, Kind, Usage};
 
-/// A byte range at the same offset on every chip of a device, which an
-/// [`HbmTensor`](crate::tensor::memory::HbmTensor) takes by `TryFrom` and gives back by
-/// `into_buffer`. [`HbmBuffer::slice`] picks chips and a byte range of each, for a transfer or,
-/// through `HbmTensorView::try_from`, a typed tensor view. It splits into disjoint owners with
-/// `split_at`, and has no `Clone`; `alias` makes a second owner. Compiled launches reuse chip-local
-/// memory in submission order, and a transfer waits for the device work submitted before it on its
-/// bytes; a launch that conflicts with multi-chip peer memory, or with a transfer in flight, is
-/// `DeviceError::Busy`. `addr()` is where it starts.
-pub struct HbmBuffer<B: Runtime = CurrentBackend>(pub(crate) B::Buffer);
+/// A byte range at the same offset on every chip of a device, which a
+/// [`DramTensor`](crate::tensor::memory::DramTensor) takes by `TryFrom` and gives back by
+/// `into_buffer`. [`DramBuffer::slice`] picks chips and a byte range of each, for a transfer or,
+/// through `DramTensorView::try_from`, a typed tensor view. It splits into disjoint owners with
+/// `split_at`, and has no `Clone`; `alias` makes a second owner. Compiled launches reuse
+/// memory in submission order under their executable's ordering contract, including peer accesses,
+/// and a transfer waits for the device work submitted before it on its bytes; a launch that
+/// conflicts with other work outside that ordered overlap is `DeviceError::Busy`.
+/// `addr()` is where it starts.
+pub struct DramBuffer<B: Runtime = CurrentBackend>(pub(crate) B::Buffer);
 
-impl<B: Backend> HbmBuffer<B> {
+impl<B: Backend> DramBuffer<B> {
     /// `bytes` uninitialized bytes on every chip of `device`, which a multi-chip function's device
     /// code reaches only on its own chip; [`DeviceError::OutOfMemory`](super::DeviceError) when no
     /// span is free.
@@ -38,7 +39,7 @@ impl<B: Backend> HbmBuffer<B> {
         self.0.ready()
     }
 
-    /// Bytes on each chip (an `HbmTensor`'s `size()` counts every chip).
+    /// Bytes on each chip (a `DramTensor`'s `size()` counts every chip).
     pub fn size(&self) -> usize {
         self.0.size()
     }
@@ -64,13 +65,13 @@ impl<B: Backend> HbmBuffer<B> {
         self.0.alias(bytes).map(Self)
     }
 
-    /// `bytes` of each chip's range on `chips`, to copy to the host with [`HbmBufferSlice::to_host`].
+    /// `bytes` of each chip's range on `chips`, to copy to the host with [`DramBufferSlice::to_host`].
     pub fn slice(
         &self,
         chips: impl Into<Chips>,
         bytes: impl RangeBounds<usize>,
-    ) -> Result<HbmBufferSlice<'_, B>, Error> {
-        Ok(HbmBufferSlice {
+    ) -> Result<DramBufferSlice<'_, B>, Error> {
+        Ok(DramBufferSlice {
             region: self.region(chips.into(), bytes)?,
             buffer: &self.0,
         })
@@ -81,8 +82,8 @@ impl<B: Backend> HbmBuffer<B> {
         &mut self,
         chips: impl Into<Chips>,
         bytes: impl RangeBounds<usize>,
-    ) -> Result<HbmBufferSliceMut<'_, B>, Error> {
-        Ok(HbmBufferSliceMut {
+    ) -> Result<DramBufferSliceMut<'_, B>, Error> {
+        Ok(DramBufferSliceMut {
             region: self.region(chips.into(), bytes)?,
             buffer: &mut self.0,
         })
@@ -174,21 +175,21 @@ impl Region {
     }
 }
 
-/// Part of a [`HbmBuffer`] to read: some of its chips and a byte range of each.
+/// Part of a [`DramBuffer`] to read: some of its chips and a byte range of each.
 #[derive(Debug)]
-pub struct HbmBufferSlice<'a, B: Runtime = CurrentBackend> {
+pub struct DramBufferSlice<'a, B: Runtime = CurrentBackend> {
     pub(crate) buffer: &'a B::Buffer,
     pub(crate) region: Region,
 }
 
-/// Part of a [`HbmBuffer`] to write: some of its chips and a byte range of each.
+/// Part of a [`DramBuffer`] to write: some of its chips and a byte range of each.
 #[derive(Debug)]
-pub struct HbmBufferSliceMut<'a, B: Runtime = CurrentBackend> {
+pub struct DramBufferSliceMut<'a, B: Runtime = CurrentBackend> {
     pub(crate) buffer: &'a mut B::Buffer,
     pub(crate) region: Region,
 }
 
-impl<'a, B: Backend> HbmBufferSlice<'a, B> {
+impl<'a, B: Backend> DramBufferSlice<'a, B> {
     /// Bytes this slice covers on each of its chips.
     pub fn size(&self) -> usize {
         self.region.bytes.len()
@@ -199,6 +200,14 @@ impl<'a, B: Backend> HbmBufferSlice<'a, B> {
         self.region.bytes.is_empty()
     }
 
+    /// [`Error::Invalid`] unless the slice covers every chip of its buffer, as a launch binds it.
+    pub(crate) fn check_every_chip(&self) -> Result<(), Error> {
+        if self.region.chips != Region::whole(self.buffer).chips {
+            return Err(Error::Invalid("a launch argument must span every chip of its buffer"));
+        }
+        Ok(())
+    }
+
     /// Every chip and byte of `buffer`.
     pub(crate) fn whole(buffer: &'a B::Buffer) -> Self {
         Self {
@@ -206,9 +215,27 @@ impl<'a, B: Backend> HbmBufferSlice<'a, B> {
             buffer,
         }
     }
+
+    /// The first `mid` bytes on each chip, and the rest.
+    pub(crate) fn split_at(self, mid: usize) -> (Self, Self) {
+        let Range { start, end } = self.region.bytes;
+        assert!(
+            mid <= end - start,
+            "split at {mid} past a slice of {} bytes",
+            end - start
+        );
+        let part = |bytes| Self {
+            buffer: self.buffer,
+            region: Region {
+                chips: self.region.chips,
+                bytes,
+            },
+        };
+        (part(start..start + mid), part(start + mid..end))
+    }
 }
 
-impl<'a, B: Backend> HbmBufferSliceMut<'a, B> {
+impl<'a, B: Backend> DramBufferSliceMut<'a, B> {
     /// Every chip and byte of `buffer`.
     pub(crate) fn whole(buffer: &'a mut B::Buffer) -> Self {
         Self {
@@ -218,15 +245,15 @@ impl<'a, B: Backend> HbmBufferSliceMut<'a, B> {
     }
 
     /// The same bytes, to read.
-    pub(crate) fn as_ref(&self) -> HbmBufferSlice<'_, B> {
-        HbmBufferSlice {
+    pub(crate) fn as_ref(&self) -> DramBufferSlice<'_, B> {
+        DramBufferSlice {
             buffer: &*self.buffer,
             region: self.region.clone(),
         }
     }
 }
 
-impl<B: Backend> Clone for HbmBufferSlice<'_, B> {
+impl<B: Backend> Clone for DramBufferSlice<'_, B> {
     fn clone(&self) -> Self {
         Self {
             buffer: self.buffer,
@@ -235,14 +262,14 @@ impl<B: Backend> Clone for HbmBufferSlice<'_, B> {
     }
 }
 
-impl<'a, B: Backend> From<&'a HbmBuffer<B>> for HbmBufferSlice<'a, B> {
-    fn from(buffer: &'a HbmBuffer<B>) -> Self {
+impl<'a, B: Backend> From<&'a DramBuffer<B>> for DramBufferSlice<'a, B> {
+    fn from(buffer: &'a DramBuffer<B>) -> Self {
         buffer.slice(.., ..).expect("every chip and byte is inside the buffer")
     }
 }
 
-impl<'a, B: Backend> From<&'a mut HbmBuffer<B>> for HbmBufferSliceMut<'a, B> {
-    fn from(buffer: &'a mut HbmBuffer<B>) -> Self {
+impl<'a, B: Backend> From<&'a mut DramBuffer<B>> for DramBufferSliceMut<'a, B> {
+    fn from(buffer: &'a mut DramBuffer<B>) -> Self {
         buffer
             .slice_mut(.., ..)
             .expect("every chip and byte is inside the buffer")
@@ -250,8 +277,9 @@ impl<'a, B: Backend> From<&'a mut HbmBuffer<B>> for HbmBufferSliceMut<'a, B> {
 }
 
 /// Host memory for transfers: page-locked where the system provides it, so a transfer reads or
-/// writes it directly and asynchronously; otherwise ordinary memory, whose transfer completes before
-/// its first poll returns. CPU access through `Deref` waits for any transfer still using it.
+/// writes it directly and asynchronously; otherwise ordinary memory, such as a `Vec<u8>` or an
+/// owner the caller allocated ([`HostBuffer::from_owner`]), whose transfer completes before its
+/// first poll returns. CPU access through `Deref` waits for any transfer still using it.
 ///
 /// # Panics
 /// CPU access panics if failed device work leaves the pinned buffer's contents unknown.
@@ -259,28 +287,34 @@ pub struct HostBuffer(HostMemory);
 
 enum HostMemory {
     Pinned(furiosa_opt_rt::Pinned),
-    Pageable(Vec<u8>),
+    Pageable(Box<dyn Owner>),
 }
+
+/// Ordinary memory a [`HostBuffer`] can own.
+trait Owner: AsRef<[u8]> + AsMut<[u8]> + Send + Sync {}
+
+impl<T: AsRef<[u8]> + AsMut<[u8]> + Send + Sync> Owner for T {}
 
 impl HostBuffer {
     /// `len` zeroed bytes, page-locked where the system provides it.
     pub fn zero(len: usize) -> Self {
         // ponytail: an allocation that cannot be page-locked stays usable, only synchronous.
-        Self(
-            furiosa_opt_rt::Pinned::zeroed(len).map_or_else(|_| HostMemory::Pageable(vec![0; len]), HostMemory::Pinned),
-        )
+        furiosa_opt_rt::Pinned::zeroed(len)
+            .map_or_else(|_| Self::from(vec![0; len]), |pinned| Self(HostMemory::Pinned(pinned)))
     }
 
-    /// `bytes` as they are, in ordinary memory.
-    pub fn from_vec(bytes: Vec<u8>) -> Self {
-        Self(HostMemory::Pageable(bytes))
+    /// `owner`'s bytes as they are, in ordinary memory the caller allocated (such as a HugeTLB or
+    /// file mapping). The buffer owns `owner` and drops it whole; callers whose mapping is longer
+    /// than the bytes a tensor needs expose only the active slice through `AsRef<[u8]>` / `AsMut<[u8]>`.
+    pub fn from_owner(owner: impl AsRef<[u8]> + AsMut<[u8]> + Send + Sync + 'static) -> Self {
+        Self(HostMemory::Pageable(Box::new(owner)))
     }
 
     /// Bytes of memory. Unlike the slice `Deref` gives, it does not wait for transfers using it.
     pub fn len(&self) -> usize {
         match &self.0 {
             HostMemory::Pinned(pinned) => pinned.len(),
-            HostMemory::Pageable(bytes) => bytes.len(),
+            HostMemory::Pageable(owner) => (**owner).as_ref().len(),
         }
     }
 
@@ -297,22 +331,23 @@ impl HostBuffer {
     /// The same bytes, moved to page-locked memory; empty or already pinned memory stays.
     pub(crate) fn pin(self) -> Result<Self, Error> {
         match self.0 {
-            HostMemory::Pageable(bytes) if !bytes.is_empty() => {
+            HostMemory::Pageable(owner) if !(*owner).as_ref().is_empty() => {
+                let bytes = (*owner).as_ref();
                 let mut pinned = furiosa_opt_rt::Pinned::zeroed(bytes.len())?;
-                pinned.copy_from_slice(&bytes);
+                pinned.copy_from_slice(bytes);
                 Ok(Self(HostMemory::Pinned(pinned)))
             }
             memory => Ok(Self(memory)),
         }
     }
 
-    /// `bytes` of this memory, to copy to a device with [`HostBufferSlice::to_hbm`].
+    /// `bytes` of this memory, to copy to a device with [`HostBufferSlice::to_dram`].
     pub fn slice(&self, bytes: impl RangeBounds<usize>) -> Result<HostBufferSlice<'_>, Error> {
         let bytes =
             std::slice::try_range(bytes, ..self.len()).ok_or(Error::Invalid("the range is outside the host buffer"))?;
         Ok(HostBufferSlice(match &self.0 {
             HostMemory::Pinned(pinned) => pinned.slice(bytes),
-            HostMemory::Pageable(memory) => memory[bytes].into(),
+            HostMemory::Pageable(owner) => (**owner).as_ref()[bytes].into(),
         }))
     }
 
@@ -322,7 +357,7 @@ impl HostBuffer {
             std::slice::try_range(bytes, ..self.len()).ok_or(Error::Invalid("the range is outside the host buffer"))?;
         Ok(HostBufferSliceMut(match &mut self.0 {
             HostMemory::Pinned(pinned) => pinned.slice_mut(bytes),
-            HostMemory::Pageable(memory) => (&mut memory[bytes]).into(),
+            HostMemory::Pageable(owner) => (&mut (**owner).as_mut()[bytes]).into(),
         }))
     }
 }
@@ -333,7 +368,7 @@ impl Deref for HostBuffer {
     fn deref(&self) -> &[u8] {
         match &self.0 {
             HostMemory::Pinned(pinned) => pinned,
-            HostMemory::Pageable(memory) => memory,
+            HostMemory::Pageable(owner) => (**owner).as_ref(),
         }
     }
 }
@@ -342,7 +377,7 @@ impl DerefMut for HostBuffer {
     fn deref_mut(&mut self) -> &mut [u8] {
         match &mut self.0 {
             HostMemory::Pinned(pinned) => pinned,
-            HostMemory::Pageable(memory) => memory,
+            HostMemory::Pageable(owner) => (**owner).as_mut(),
         }
     }
 }
@@ -369,26 +404,25 @@ impl<T: AsRef<[u8]> + ?Sized> From<&T> for HostBuffer {
 /// The vector's memory as it is: ordinary memory.
 impl From<Vec<u8>> for HostBuffer {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(HostMemory::Pageable(bytes))
+        Self::from_owner(bytes)
     }
 }
 
+/// A copy of the buffer's bytes.
 impl From<HostBuffer> for Vec<u8> {
     fn from(host: HostBuffer) -> Self {
-        match host.0 {
-            HostMemory::Pinned(pinned) => pinned.to_vec(),
-            HostMemory::Pageable(bytes) => bytes,
-        }
+        host.to_vec()
     }
 }
 
-/// A copy in the same kind of memory, so every copy transfers as the original does; pinned memory
-/// the system no longer provides falls back as [`HostBuffer::zero`] does.
+/// A copy in the same kind of memory, so every copy transfers as the original does: ordinary
+/// memory copies into a `Vec<u8>`, and pinned memory the system no longer provides falls back as
+/// [`HostBuffer::zero`] does.
 impl Clone for HostBuffer {
     fn clone(&self) -> Self {
         match &self.0 {
             HostMemory::Pinned(pinned) => Self::from(&**pinned),
-            HostMemory::Pageable(bytes) => Self(HostMemory::Pageable(bytes.clone())),
+            HostMemory::Pageable(_) => Self::from(self.to_vec()),
         }
     }
 }
@@ -400,6 +434,17 @@ pub struct HostBufferSlice<'a>(pub(crate) furiosa_opt_rt::HostBufferSlice<'a>);
 /// Host bytes a transfer reads from a device into: part of a [`HostBuffer`], or any other bytes.
 #[derive(Debug)]
 pub struct HostBufferSliceMut<'a>(pub(crate) furiosa_opt_rt::HostBufferSliceMut<'a>);
+
+impl HostBufferSliceMut<'_> {
+    /// The bytes before `offset` and from it on, so one batch can read into them apart.
+    pub fn split_at(self, offset: usize) -> Result<(Self, Self), Error> {
+        if offset > self.0.len() {
+            return Err(Error::Invalid("the offset is outside the host bytes"));
+        }
+        let (head, tail) = self.0.split_at(offset);
+        Ok((Self(head), Self(tail)))
+    }
+}
 
 impl<'a, T: AsRef<[u8]> + ?Sized> From<&'a T> for HostBufferSlice<'a> {
     fn from(bytes: &'a T) -> Self {
@@ -425,7 +470,7 @@ impl<'a> From<&'a mut HostBuffer> for HostBufferSliceMut<'a> {
     }
 }
 
-impl<B: Backend> Debug for HbmBuffer<B> {
+impl<B: Runtime> Debug for DramBuffer<B> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
     }

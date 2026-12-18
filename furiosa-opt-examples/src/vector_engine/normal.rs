@@ -3,8 +3,8 @@ use super::*;
 #[device(chip = 1)]
 pub fn ve_elementwise_fxp_const(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    input: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -20,14 +20,14 @@ pub fn ve_elementwise_fxp_const(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_arith_right_shift_round(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    input: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -43,14 +43,14 @@ pub fn ve_elementwise_arith_right_shift_round(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_full_pipeline(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    input: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -73,7 +73,7 @@ pub fn ve_elementwise_full_pipeline(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Exercises the scalar float `Neg` lowering on the const-fold path.
@@ -87,8 +87,8 @@ pub fn ve_elementwise_full_pipeline(
 #[device(chip = 1)]
 pub fn ve_elementwise_neg_offset_f32(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let offset = 100.0f32;
@@ -109,7 +109,7 @@ pub fn ve_elementwise_neg_offset_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `|x|` on `f32` by bit masking: clear the sign bit, no float ALU involved.
@@ -121,8 +121,8 @@ pub fn ve_elementwise_neg_offset_f32(
 #[device(chip = 1)]
 pub fn ve_elementwise_reinterpret_abs_f32(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -140,7 +140,7 @@ pub fn ve_elementwise_reinterpret_abs_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `min(|x| * 2, 100.0)` with the doubling done as `exponent += 1` on the bit pattern, to exercise
@@ -152,8 +152,8 @@ pub fn ve_elementwise_reinterpret_abs_f32(
 #[device(chip = 1)]
 pub fn ve_elementwise_reinterpret_chain_f32(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -175,14 +175,14 @@ pub fn ve_elementwise_reinterpret_chain_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_stash_f32(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -202,15 +202,15 @@ pub fn ve_elementwise_stash_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// i32 stash example: stash input, multiply by 2, then max with stashed value
 #[device(chip = 1)]
 pub fn ve_elementwise_stash_i32(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    input: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -228,7 +228,7 @@ pub fn ve_elementwise_stash_i32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 macro_rules! define_elementwise_fp_unary {
@@ -236,8 +236,8 @@ macro_rules! define_elementwise_fp_unary {
         #[device(chip = 1)]
         pub fn $name(
             device: &mut Device,
-            input: &HbmTensor<f32, Chip, m![A]>,
-        ) -> HbmTensor<f32, Chip, m![A]> {
+            input: &DramTensor<f32, Chip, m![A]>,
+        ) -> DramTensor<f32, Chip, m![A]> {
             let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
             let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -255,7 +255,7 @@ macro_rules! define_elementwise_fp_unary {
                 .commit_trim::<m![A % 2]>()
                 .commit();
 
-            result.to_hbm(&mut device.tdma)
+            result.to_dram(&mut device.tdma)
         }
     };
 }
@@ -273,8 +273,8 @@ define_elementwise_fp_unary!(ve_elementwise_cos, FpUnaryOp::Cos);
 #[device(chip = 1)]
 pub fn ve_elementwise_fp_binary_with_mode(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -292,14 +292,14 @@ pub fn ve_elementwise_fp_binary_with_mode(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_fp_ternary_with_mode(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -317,14 +317,14 @@ pub fn ve_elementwise_fp_ternary_with_mode(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_logic_with_mode(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    input: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -340,14 +340,14 @@ pub fn ve_elementwise_logic_with_mode(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_fxp_with_mode(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    input: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -363,14 +363,14 @@ pub fn ve_elementwise_fxp_with_mode(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_fp_div_with_mode(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -388,14 +388,14 @@ pub fn ve_elementwise_fp_div_with_mode(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_clip_with_mode(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A]>,
-) -> HbmTensor<i32, Chip, m![A]> {
+    input: &DramTensor<i32, Chip, m![A]>,
+) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -411,15 +411,15 @@ pub fn ve_elementwise_clip_with_mode(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_group_pair_fp_zip_with_mode(
     device: &mut Device,
-    lhs: &HbmTensor<f32, Chip, m![A]>,
-    rhs: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    lhs: &DramTensor<f32, Chip, m![A]>,
+    rhs: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let lhs_dm = lhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let rhs_dm = rhs.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
@@ -438,13 +438,13 @@ pub fn ve_group_pair_fp_zip_with_mode(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 // Stash at fxp stage, read at clip stage (i32 -> i32)
 // input * 2, then max(result, stashed_input)
 #[device(chip = 1)]
-pub fn ve_stash_fxp_fxp(device: &mut Device, input: &HbmTensor<i32, Chip, m![A]>) -> HbmTensor<i32, Chip, m![A]> {
+pub fn ve_stash_fxp_fxp(device: &mut Device, input: &DramTensor<i32, Chip, m![A]>) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -462,7 +462,7 @@ pub fn ve_stash_fxp_fxp(device: &mut Device, input: &HbmTensor<i32, Chip, m![A]>
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `2|x|` on `f32`, with the stash written after a reinterpret.
@@ -477,8 +477,8 @@ pub fn ve_stash_fxp_fxp(device: &mut Device, input: &HbmTensor<i32, Chip, m![A]>
 #[device(chip = 1)]
 pub fn ve_stash_after_reinterpret_f32(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -498,7 +498,7 @@ pub fn ve_stash_after_reinterpret_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 // A value computed in the 4-way region reaches the stash by widening first: the widen itself
@@ -507,8 +507,8 @@ pub fn ve_stash_after_reinterpret_f32(
 #[device(chip = 1)]
 pub fn ve_stash_after_widen_f32(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -529,11 +529,11 @@ pub fn ve_stash_after_widen_f32(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
-pub fn ve_elementwise_logic(device: &mut Device, input: &HbmTensor<i32, Chip, m![A]>) -> HbmTensor<i32, Chip, m![A]> {
+pub fn ve_elementwise_logic(device: &mut Device, input: &DramTensor<i32, Chip, m![A]>) -> DramTensor<i32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -550,16 +550,16 @@ pub fn ve_elementwise_logic(device: &mut Device, input: &HbmTensor<i32, Chip, m!
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_vrf(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A, B]>,
-    vrf_data: &HbmTensor<i32, Chip, m![B]>,
-) -> HbmTensor<i32, Chip, m![A, B]> {
-    let input_intermediate: HbmTensor<i32, Chip, m![B, A]> = input.to_hbm(&mut device.tdma);
+    input: &DramTensor<i32, Chip, m![A, B]>,
+    vrf_data: &DramTensor<i32, Chip, m![B]>,
+) -> DramTensor<i32, Chip, m![A, B]> {
+    let input_intermediate: DramTensor<i32, Chip, m![B, A]> = input.to_dram(&mut device.tdma);
     let input_dm = input_intermediate.to_dm::<Cluster, m![A / 2], m![B, A % 2]>(&mut device.tdma);
     let vrf_dm = vrf_data.to_dm::<Cluster, m![A / 2], m![B]>(&mut device.tdma);
 
@@ -579,22 +579,22 @@ pub fn ve_elementwise_vrf(
         .collect::<m![B], m![A % 2 # 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_fxp(FxpBinaryOp::AddFxp, &vrf)
+        .vector_fxp(FxpBinaryOp::AddFxp, vrf.view())
         .vector_final()
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 #[device(chip = 1)]
 pub fn ve_elementwise_multi_vrf(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A, B]>,
-    vrf_data1: &HbmTensor<i32, Chip, m![B]>,
-    vrf_data2: &HbmTensor<i32, Chip, m![B]>,
-) -> HbmTensor<i32, Chip, m![A, B]> {
-    let input_intermediate: HbmTensor<i32, Chip, m![B, A]> = input.to_hbm(&mut device.tdma);
+    input: &DramTensor<i32, Chip, m![A, B]>,
+    vrf_data1: &DramTensor<i32, Chip, m![B]>,
+    vrf_data2: &DramTensor<i32, Chip, m![B]>,
+) -> DramTensor<i32, Chip, m![A, B]> {
+    let input_intermediate: DramTensor<i32, Chip, m![B, A]> = input.to_dram(&mut device.tdma);
     let input_dm = input_intermediate.to_dm::<Cluster, m![A / 2], m![B, A % 2]>(&mut device.tdma);
     let vrf_dm1 = vrf_data1.to_dm::<Cluster, m![A / 2], m![B]>(&mut device.tdma);
     let vrf_dm2 = vrf_data2.to_dm::<Cluster, m![A / 2], m![B]>(&mut device.tdma);
@@ -623,24 +623,24 @@ pub fn ve_elementwise_multi_vrf(
         .collect::<m![B], m![A % 2 # 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_fxp(FxpBinaryOp::AddFxp, &vrf1)
-        .vector_fxp(FxpBinaryOp::MulInt, &vrf2)
-        .vector_clip(ClipBinaryOpI32::AddFxp, &vrf1)
+        .vector_fxp(FxpBinaryOp::AddFxp, vrf1.view())
+        .vector_fxp(FxpBinaryOp::MulInt, vrf2.view())
+        .vector_clip(ClipBinaryOpI32::AddFxp, vrf1.view())
         .vector_final()
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Reads VRF inputs in x, y, x order in one vector-engine chain.
 #[device(chip = 1)]
 pub fn ve_vrf_read_many_f32(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-    vrf_data1: &HbmTensor<f32, Chip, m![A]>,
-    vrf_data2: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+    vrf_data1: &DramTensor<f32, Chip, m![A]>,
+    vrf_data2: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let vrf_dm1 = vrf_data1.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
     let vrf_dm2 = vrf_data2.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
@@ -670,24 +670,24 @@ pub fn ve_vrf_read_many_f32(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_trim::<m![A % 2 # 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &x_vrf)
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul1), &y_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), x_vrf.view())
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul1), y_vrf.view())
         .vector_widen_pad::<m![A % 2 # 8]>()
-        .vector_clip(ClipBinaryOpF32::Add, &x_vrf)
+        .vector_clip(ClipBinaryOpF32::Add, x_vrf.view())
         .vector_final()
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// A main-context fetch-only store must reach VRF before its value is consumed.
 #[device(chip = 1)]
 pub fn ve_main_fetch_to_vrf(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A, P]>,
-    seed: &HbmTensor<i32, Chip, m![A, P]>,
-) -> HbmTensor<i32, Chip, m![A, P]> {
+    input: &DramTensor<i32, Chip, m![A, P]>,
+    seed: &DramTensor<i32, Chip, m![A, P]>,
+) -> DramTensor<i32, Chip, m![A, P]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2, P]>(&mut device.tdma);
     let seed_dm = seed.to_dm::<Cluster, m![A / 2], m![A % 2, P]>(&mut device.tdma);
 
@@ -705,20 +705,20 @@ pub fn ve_main_fetch_to_vrf(
         .collect::<m![A % 2], m![P]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_fxp(FxpBinaryOp::AddFxp, &stored)
+        .vector_fxp(FxpBinaryOp::AddFxp, stored.view())
         .vector_final()
         .commit_trim::<m![P]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// An empty sub-context vector pass must preserve its input when committing to SRAM.
 #[device(chip = 1)]
 pub fn ve_sub_empty_pass_to_sram(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![A, P]>,
-) -> HbmTensor<i32, Chip, m![A, P]> {
+    input: &DramTensor<i32, Chip, m![A, P]>,
+) -> DramTensor<i32, Chip, m![A, P]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2, P]>(&mut device.tdma);
 
     let result: DmTensor<i32, Chip, Cluster, m![A / 2], m![A % 2, P]> = device
@@ -732,7 +732,7 @@ pub fn ve_sub_empty_pass_to_sram(
         .commit_trim::<m![P]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Sub tile reads must keep their custom address out of the Main SFR loader.
@@ -740,8 +740,8 @@ pub fn ve_sub_empty_pass_to_sram(
 #[device(chip = 1)]
 pub fn ve_sub_tile_fetch(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![B, R16]>,
-) -> HbmTensor<i32, Chip, m![B, R16 = 8]> {
+    input: &DramTensor<i32, Chip, m![B, R16]>,
+) -> DramTensor<i32, Chip, m![B, R16 = 8]> {
     let input_dm = input.to_dm::<Cluster, m![B], m![R16]>(&mut device.tdma);
     let view = input_dm.view().tile::<m![R16], 8, m![R16 = 8 # 16]>(8);
 
@@ -757,7 +757,7 @@ pub fn ve_sub_tile_fetch(
         .commit_trim::<m![R16 = 8]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 // =============================================================================
@@ -769,10 +769,10 @@ pub fn ve_sub_tile_fetch(
 #[device(chip = 1)]
 pub fn ve_contract_to_vrf(
     device: &mut Device,
-    act: &HbmTensor<f8e4m3, Chip, m![W]>,
-    weight: &HbmTensor<f8e4m3, Chip, m![P, W]>,
-    scale: &HbmTensor<f32, Chip, m![P]>,
-) -> HbmTensor<f32, Chip, m![P]> {
+    act: &DramTensor<f8e4m3, Chip, m![W]>,
+    weight: &DramTensor<f8e4m3, Chip, m![P, W]>,
+    scale: &DramTensor<f32, Chip, m![P]>,
+) -> DramTensor<f32, Chip, m![P]> {
     let act_dm: DmTensor<f8e4m3, Chip, Cluster, Slice, m![W]> = act.to_dm(&mut device.tdma);
     let weight_dm: DmTensor<f8e4m3, Chip, Cluster, Slice, m![P, W]> = weight.to_dm(&mut device.tdma);
     let scale_dm: DmTensor<f32, Chip, Cluster, Slice, m![P]> = scale.to_dm(&mut device.tdma);
@@ -810,11 +810,11 @@ pub fn ve_contract_to_vrf(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![P / 4 % 2], m![P % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &dot)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), dot.view())
         .vector_widen_concat::<m![1], m![P]>()
         .vector_final()
         .commit_trim::<m![P]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }

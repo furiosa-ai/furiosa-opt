@@ -7,6 +7,13 @@ use std::fmt::Debug;
 use std::ops::{Add, Div, Mul, Rem, Sub};
 
 /// A trait for scalar types.
+///
+/// In a device function, a custom scalar (`bf16`, `f8e4m3`, `f8e5m2`, `f4e2m1`, `i4`) is built by
+/// its `from_f32`, `from_bits`, or `from_i32` constructor, and a custom float is converted by its
+/// `to_<float>` methods. A constructor's argument and a conversion's receiver must fold to a
+/// constant during translation: a literal, a `const` item, integer or `f32` arithmetic on them, or
+/// another fold of this kind. An integer-to-float `as` cast and `u8`/`u16` arithmetic do not fold.
+/// A value known only at runtime is rejected.
 pub trait Scalar: ndarray::LinalgScalar + Debug + Clone + Copy + PartialEq + Num + Send + Sync {
     /// Bits per element on the wire and in a device image: what codegen sizes packets, DM tensors and
     /// `to_buf` images by.
@@ -75,7 +82,7 @@ pub trait Scalar: ndarray::LinalgScalar + Debug + Clone + Copy + PartialEq + Num
     }
 
     /// Serializes `vals` into the dense physical DRAM byte image: the exact bytes that would sit
-    /// in HBM / DM for this element stream, sized [`size_in_bytes_from_length`](Self::size_in_bytes_from_length).
+    /// in DRAM / DM for this element stream, sized [`size_in_bytes_from_length`](Self::size_in_bytes_from_length).
     /// Only a dtype that reaches a device has one; a staging type ([`i5`]/[`i9`]) never leaves the
     /// host, where it occupies the wider [`buf_bytes`](Self::buf_bytes).
     ///
@@ -112,17 +119,8 @@ pub trait ScalarBytes: Scalar {
     fn from_le_bytes(bytes: &[u8]) -> Self;
 }
 
-/// A [`Scalar`] that may be used as a host/HBM/DM tensor element or materialized by the commit,
-/// to-TRF, or transpose paths.
-///
-/// Every real tensor dtype implements this. The zero-point-subtracted
-/// contraction-engine stagings [`i5`]/[`i9`] deliberately do **not**: as a
-/// stream they exist only between `fetch_zero_point_sub` and `contract_outer`,
-/// so the host/HBM/DM carriers, the device-image entry points
-/// ([`from_buf`](crate::tensor::Tensor::from_buf) / [`into_buf`](crate::tensor::Tensor::into_buf)) and
-/// the commit / to-TRF / transpose entry points bound `MaterializableScalar` to make storing or
-/// re-routing an i5/i9 stream a compile error. The to-VRF / Vector / Cast paths exclude them separately via
-/// `VeScalar`. (An i5/i9 may still be a contraction weight resident in the TRF.)
+/// A [`Scalar`] supported by general storage and output APIs.
+/// Excludes contraction intermediates [`i5`]/[`i9`], which may still reside in TRF as weights.
 ///
 /// A real dtype satisfies the bound:
 /// ```
@@ -138,8 +136,22 @@ pub trait ScalarBytes: Scalar {
 /// ```
 pub trait MaterializableScalar: Scalar {}
 
-/// A value that can be loaded from HBM and used as a device runtime scalar.
-/// `Storage` fixes its physical HBM representation independently of Rust's source type.
+/// Scalar types supported by VRF storage: `f32`, `i32`, and [`i4`].
+pub trait VrfScalar: MaterializableScalar + vrf_scalar_sealed::Sealed {}
+
+mod vrf_scalar_sealed {
+    pub trait Sealed {}
+    impl Sealed for f32 {}
+    impl Sealed for i32 {}
+    impl Sealed for super::i4 {}
+}
+
+impl VrfScalar for f32 {}
+impl VrfScalar for i32 {}
+impl VrfScalar for i4 {}
+
+/// A value that can be loaded from DRAM and used as a device runtime scalar.
+/// `Storage` fixes its physical DRAM representation independently of Rust's source type.
 ///
 /// Runtime-only scalar types do not thereby become tensor-unit element types:
 /// ```compile_fail
@@ -148,13 +160,13 @@ pub trait MaterializableScalar: Scalar {}
 /// tensor_element::<u64>();
 /// ```
 pub trait RuntimeScalar: Copy + Send + Sync + runtime_scalar_sealed::Sealed {
-    /// Fixed-width value written to HBM.
+    /// Fixed-width value written to DRAM.
     type Storage: Scalar;
 
-    /// Converts this value to its HBM representation.
+    /// Converts this value to its DRAM representation.
     fn into_storage(self) -> Self::Storage;
 
-    /// The value an HBM representation holds.
+    /// The value a DRAM representation holds.
     fn from_storage(storage: Self::Storage) -> Self;
 }
 
@@ -207,6 +219,24 @@ impl RuntimeScalar for usize {
         storage as usize
     }
 }
+
+/// An integer device index, checked for non-negativity when evaluated on the host.
+pub trait RuntimeIndex: RuntimeScalar {
+    /// Converts an index to the host's address type without truncation.
+    fn into_usize(self) -> usize;
+}
+
+macro_rules! runtime_indices {
+    ($($ty:ty),*) => { $(
+        impl RuntimeIndex for $ty {
+            fn into_usize(self) -> usize {
+                usize::try_from(self)
+                    .unwrap_or_else(|_| panic!("device index must be non-negative and fit usize, got {self:?}"))
+            }
+        }
+    )* };
+}
+runtime_indices!(i32, u32, i64, u64, usize);
 
 mod runtime_scalar_sealed {
     pub trait Sealed {}
@@ -318,7 +348,7 @@ impl<D: Add<Output = D>> Add for Opt<D> {
     type Output = Self;
 
     fn add(self, rhs: Self) -> Opt<D> {
-        self.zip_map(rhs, |l, r| l + r)
+        self.zip_map(rhs, Add::add)
     }
 }
 
@@ -326,7 +356,7 @@ impl<D: Mul<Output = D>> Mul for Opt<D> {
     type Output = Self;
 
     fn mul(self, rhs: Self) -> Opt<D> {
-        self.zip_map(rhs, |l, r| l * r)
+        self.zip_map(rhs, Mul::mul)
     }
 }
 
@@ -350,6 +380,11 @@ impl<D: One> One for Opt<D> {
 }
 
 /// 16-bit brain floating point type.
+///
+/// In a device function, `bf16` is a tensor dtype built through [`bf16::from_f32`] or
+/// [`bf16::from_bits`] and converted by [`bf16::to_f32`], [`bf16::to_f8e4m3`], [`bf16::to_f8e5m2`],
+/// and [`bf16::to_f4e2m1`] (see [`Scalar`] for their operands). Arithmetic, [`Zero`], [`One`],
+/// [`bf16::to_bits`], and comparisons are host-only.
 #[primitive(bf16)]
 #[expect(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -433,19 +468,22 @@ impl bf16 {
         bf16(half::bf16::from_bits(u16::from_le_bytes(bytes)))
     }
 
-    /// Creates `bf16` from `f32` in a `const` context (for compile-time fill values). Byte-identical
-    /// to the runtime conversion: `half`'s own `from_f32` forwards to the `from_f32_const` used here.
+    /// Creates `bf16` from `f32`, rounding to nearest even. Byte-identical to `half`'s runtime
+    /// conversion, which forwards to the `from_f32_const` used here.
+    #[primitive(bf16::from_f32)]
     pub const fn from_f32(val: f32) -> Self {
         bf16(half::bf16::from_f32_const(val))
     }
 
-    /// Converts to `f32`.
-    pub fn to_f32(self) -> f32 {
-        self.0.to_f32()
+    /// Converts to `f32`, exactly.
+    #[primitive(bf16::to_f32)]
+    pub const fn to_f32(self) -> f32 {
+        self.0.to_f32_const()
     }
 
     /// Reinterprets the raw 16-bit encoding, for pinning a specific bit pattern (a subnormal, a
     /// NaN payload) that no `f32` literal names.
+    #[primitive(bf16::from_bits)]
     pub const fn from_bits(bits: u16) -> Self {
         bf16(half::bf16::from_bits(bits))
     }
@@ -472,6 +510,11 @@ impl From<bf16> for f32 {
 }
 
 /// 8-bit floating point type with 4-bit exponent (E4M3).
+///
+/// In a device function, `f8e4m3` is a tensor dtype built through [`f8e4m3::from_f32`] or
+/// [`f8e4m3::from_bits`] and converted by [`f8e4m3::to_f32`], [`f8e4m3::to_bf16`],
+/// [`f8e4m3::to_f8e5m2`], and [`f8e4m3::to_f4e2m1`] (see [`Scalar`] for their operands).
+/// Arithmetic, [`Zero`], [`One`], [`f8e4m3::to_bits`], and comparisons are host-only.
 #[primitive(f8e4m3)]
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -555,14 +598,26 @@ impl f8e4m3 {
         f8e4m3(bytes[0])
     }
 
-    /// Creates `f8e4m3` from `f32` in a `const` context. Byte-identical to the runtime conversion
-    /// (the E4M3 rounding is pure integer arithmetic, so the same code is `const`-evaluable).
+    /// Creates `f8e4m3` from `f32`.
+    #[primitive(f8e4m3::from_f32)]
     pub const fn from_f32(val: f32) -> Self {
         f8e4m3(crate::float::f8_e4_from_f32(val))
     }
 
-    /// Converts to `f32`.
-    pub fn to_f32(self) -> f32 {
+    /// Reinterprets the raw 8-bit encoding.
+    #[primitive(f8e4m3::from_bits)]
+    pub const fn from_bits(bits: u8) -> Self {
+        f8e4m3(bits)
+    }
+
+    /// The raw 8-bit encoding.
+    pub const fn to_bits(self) -> u8 {
+        self.0
+    }
+
+    /// Converts to `f32`, exactly.
+    #[primitive(f8e4m3::to_f32)]
+    pub const fn to_f32(self) -> f32 {
         crate::float::f8_e4_to_f32(self.0)
     }
 }
@@ -574,6 +629,11 @@ impl From<f8e4m3> for f32 {
 }
 
 /// 8-bit floating point type with 5-bit exponent (E5M2).
+///
+/// In a device function, `f8e5m2` is a tensor dtype built through [`f8e5m2::from_f32`] or
+/// [`f8e5m2::from_bits`] and converted by [`f8e5m2::to_f32`], [`f8e5m2::to_bf16`],
+/// [`f8e5m2::to_f8e4m3`], and [`f8e5m2::to_f4e2m1`] (see [`Scalar`] for their operands).
+/// Arithmetic, [`Zero`], [`One`], [`f8e5m2::to_bits`], and comparisons are host-only.
 #[primitive(f8e5m2)]
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -658,12 +718,25 @@ impl f8e5m2 {
     }
 
     /// Creates `f8e5m2` from `f32`.
-    pub fn from_f32(val: f32) -> Self {
+    #[primitive(f8e5m2::from_f32)]
+    pub const fn from_f32(val: f32) -> Self {
         f8e5m2(crate::float::f8_e5_from_f32(val))
     }
 
-    /// Converts to `f32`.
-    pub fn to_f32(self) -> f32 {
+    /// Reinterprets the raw 8-bit encoding.
+    #[primitive(f8e5m2::from_bits)]
+    pub const fn from_bits(bits: u8) -> Self {
+        f8e5m2(bits)
+    }
+
+    /// The raw 8-bit encoding.
+    pub const fn to_bits(self) -> u8 {
+        self.0
+    }
+
+    /// Converts to `f32`, exactly.
+    #[primitive(f8e5m2::to_f32)]
+    pub const fn to_f32(self) -> f32 {
         crate::float::f8_e5_to_f32(self.0)
     }
 }
@@ -677,6 +750,9 @@ impl From<f8e5m2> for f32 {
 /// 4-bit signed integer type.
 ///
 /// Stored as `i8` with sign-extension: valid range is `[-8, 7]`.
+///
+/// In a device function, `i4` is a tensor dtype built through [`i4::from_i32`] (see [`Scalar`] for
+/// its operand). Arithmetic, [`Zero`], [`One`], [`i4::to_i32`], and comparisons are host-only.
 #[primitive(i4)]
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -774,7 +850,8 @@ impl i4 {
         i4((n << 4) >> 4)
     }
 
-    /// Creates `i4` from `i32`, at compile time (sign-truncation to the low 4 bits).
+    /// Creates `i4` from `i32`, keeping the low 4 bits as a signed value.
+    #[primitive(i4::from_i32)]
     pub const fn from_i32(val: i32) -> Self {
         Self::from_lsb(val as i8)
     }
@@ -1019,6 +1096,11 @@ impl MaterializableScalar for i4 {}
 /// indexes a 16-entry table to [`f8e4m3`] (paired-key table, 4b->8b only; wider
 /// floats and the per-block scale come downstream). See the book chapter
 /// `computing-tensors/fetch-adapter.md` (the "Table Lookup" section).
+///
+/// In a device function, `f4e2m1` is a tensor dtype built through [`f4e2m1::from_f32`] or
+/// [`f4e2m1::from_bits`] and converted by [`f4e2m1::to_f32`], [`f4e2m1::to_bf16`],
+/// [`f4e2m1::to_f8e4m3`], and [`f4e2m1::to_f8e5m2`] (see [`Scalar`] for their operands).
+/// Arithmetic, [`Zero`], [`One`], [`f4e2m1::to_bits`], and comparisons are host-only.
 #[primitive(f4e2m1)]
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug)]
@@ -1035,9 +1117,9 @@ const F4E2M1_TO_F8E4: [u8; 16] = [
 impl f4e2m1 {
     /// The one canonicalizing constructor: masks to the low nibble (the upper 4
     /// bits are discarded) so the `self.0 < 16` invariant holds. Every other
-    /// constructor routes here, keeping `to_f8e4m3`'s array index in range
+    /// constructor routes here, keeping the decode table's index in range
     /// (mirrors `i4::from_lsb`).
-    #[inline]
+    #[primitive(f4e2m1::from_bits)]
     pub const fn from_bits(bits: u8) -> Self {
         f4e2m1(bits & 0xf)
     }
@@ -1047,28 +1129,26 @@ impl f4e2m1 {
         self.0
     }
 
-    /// Decodes the nibble to `f8e4m3` via the 16-entry hardware table. Functional
-    /// model of the Fetch Adapter's table-lookup stage for e2m1 keys.
-    pub fn to_f8e4m3(self) -> f8e4m3 {
-        f8e4m3(F4E2M1_TO_F8E4[self.0 as usize])
-    }
-
-    /// Decodes to `f32` (through the `f8e4m3` table). `0x0` yields `0.0`, `0x8` yields `-0.0`.
-    pub fn to_f32(self) -> f32 {
-        self.to_f8e4m3().to_f32()
+    /// Converts to `f32`, exactly, through the 16-entry hardware table to `f8e4m3`. `0x0` yields
+    /// `0.0`, `0x8` yields `-0.0`.
+    #[primitive(f4e2m1::to_f32)]
+    pub const fn to_f32(self) -> f32 {
+        f8e4m3(F4E2M1_TO_F8E4[self.0 as usize]).to_f32()
     }
 
     /// Nearest-code encode over the 16-entry value set, ties to the lower code.
-    /// Only exists to satisfy the `Num`/`Zero`/`One` bounds; cold path.
-    pub fn from_f32(v: f32) -> Self {
+    #[primitive(f4e2m1::from_f32)]
+    pub const fn from_f32(v: f32) -> Self {
         let mut best = 0u8;
         let mut best_err = f32::INFINITY;
-        for code in 0..16u8 {
+        let mut code = 0u8;
+        while code < 16 {
             let err = (Self::from_bits(code).to_f32() - v).abs();
             if err < best_err {
                 best_err = err;
                 best = code;
             }
+            code += 1;
         }
         Self::from_bits(best)
     }
@@ -1184,6 +1264,34 @@ impl Scalar for f4e2m1 {
 // its declared `BITS`, consistently, unlike `i5`/`i9`).
 impl MaterializableScalar for f4e2m1 {}
 
+/// Implements each `to_<target>` conversion between the custom floats: the value widens exactly to
+/// `f32` (every custom float is a subset of `f32`), then `<target>::from_f32` rounds it once.
+macro_rules! impl_float_conversions {
+    ($($source:ident: $($method:ident -> $target:ident = $path:literal),+;)+) => {$(
+        impl $source {$(
+            #[doc = concat!(
+                "Converts to [`", stringify!($target), "`]: widens exactly to `f32`, then rounds once by [`",
+                stringify!($target), "::from_f32`]."
+            )]
+            #[primitive($path)]
+            pub const fn $method(self) -> $target {
+                $target::from_f32(self.to_f32())
+            }
+        )+}
+    )+};
+}
+
+impl_float_conversions! {
+    bf16: to_f8e4m3 -> f8e4m3 = "bf16::to_f8e4m3", to_f8e5m2 -> f8e5m2 = "bf16::to_f8e5m2",
+        to_f4e2m1 -> f4e2m1 = "bf16::to_f4e2m1";
+    f8e4m3: to_bf16 -> bf16 = "f8e4m3::to_bf16", to_f8e5m2 -> f8e5m2 = "f8e4m3::to_f8e5m2",
+        to_f4e2m1 -> f4e2m1 = "f8e4m3::to_f4e2m1";
+    f8e5m2: to_bf16 -> bf16 = "f8e5m2::to_bf16", to_f8e4m3 -> f8e4m3 = "f8e5m2::to_f8e4m3",
+        to_f4e2m1 -> f4e2m1 = "f8e5m2::to_f4e2m1";
+    f4e2m1: to_bf16 -> bf16 = "f4e2m1::to_bf16", to_f8e4m3 -> f8e4m3 = "f4e2m1::to_f8e4m3",
+        to_f8e5m2 -> f8e5m2 = "f4e2m1::to_f8e5m2";
+}
+
 /// Reads element `i`'s nibble from a two-codes-per-byte packed image: the low nibble of byte `i / 2`
 /// for an even `i`, the high nibble for an odd one. The shared sub-byte load primitive for [`i4`] and
 /// [`f4e2m1`].
@@ -1255,10 +1363,9 @@ mod tests {
         let i4s: Vec<i4> = [1, 2, -1].iter().map(|&n| i4::from_i32(n)).collect();
         assert_eq!(i4::to_buf(&i4s[..2]), vec![0x21]);
     }
-    /// The scalar `from_f32` / `from_i32` constructors are `const fn`: a `const` block evaluates them
-    /// at compile time, and the compile-time result equals the runtime reference conversion byte for
-    /// byte. This is the compile-time-fill foundation a typed `memset(value)` builds on (the fill
-    /// value const-folds through these constructors).
+    /// The scalar `from_f32` / `from_bits` / `from_i32` constructors are `const fn`: a `const` item
+    /// evaluates them at compile time, and the compile-time result equals the runtime reference
+    /// conversion byte for byte.
     #[test]
     fn scalar_constructors_are_const() {
         const BF16_ONE: bf16 = bf16::from_f32(1.0);
@@ -1268,10 +1375,84 @@ mod tests {
         const F8_ONE: f8e4m3 = f8e4m3::from_f32(1.0);
         assert_eq!(F8_ONE, f8e4m3(crate::float::f8_e4_from_f32(1.0)));
 
+        const F8E5_ONE_HALF: f8e5m2 = f8e5m2::from_f32(1.5);
+        assert_eq!(F8E5_ONE_HALF, f8e5m2(crate::float::f8_e5_from_f32(1.5)));
+
+        // -3.0 is the e2m1 code `0xd`.
+        const F4_NEG_THREE: f4e2m1 = f4e2m1::from_f32(-3.0);
+        assert_eq!(F4_NEG_THREE.to_bits(), 0xd);
+
+        const BF16_BITS: bf16 = bf16::from_bits(0x3fc0);
+        assert_eq!(BF16_BITS.to_f32(), 1.5);
+
         const I4_NEG_ONE: i4 = i4::from_i32(-1);
         assert_eq!(I4_NEG_ONE.to_i32(), -1);
         const I4_SEVEN: i4 = i4::from_i32(7);
         assert_eq!(I4_SEVEN.to_i32(), 7);
+    }
+
+    /// A `to_<float>` conversion widens exactly to `f32` and rounds once by the target's
+    /// `from_f32`: per target, an exact value survives, a value between two codes rounds by the
+    /// target's rule, and an out-of-range value hits the target's edge.
+    #[test]
+    fn float_conversions_round_once_through_f32() {
+        // `f32`: every custom float widens exactly.
+        assert_eq!(f4e2m1::from_bits(0xd).to_f32(), -3.0);
+        assert_eq!(f8e5m2::from_bits(0x7b).to_f32(), 57344.0); // the largest finite e5m2
+
+        // `bf16`: every 8-bit and 4-bit value is exact in `bf16`.
+        assert_eq!(f8e4m3::from_bits(0x7e).to_bf16().to_f32(), 448.0); // the largest e4m3
+        assert_eq!(f8e5m2::from_bits(0x7b).to_bf16().to_f32(), 57344.0);
+        assert_eq!(f4e2m1::from_bits(0x7).to_bf16().to_f32(), 6.0);
+
+        // `f8e4m3`: rounds to nearest even, saturates at 448.
+        assert_eq!(bf16::from_f32(1.15625).to_f8e4m3().to_f32(), 1.125);
+        assert_eq!(f8e5m2::from_f32(1024.0).to_f8e4m3().to_f32(), 448.0);
+
+        // `f8e5m2`: rounds half up, overflows to infinity.
+        assert_eq!(bf16::from_f32(1.125).to_f8e5m2().to_f32(), 1.25);
+        assert_eq!(bf16::from_f32(131072.0).to_f8e5m2().to_f32(), f32::INFINITY);
+        assert_eq!(f8e4m3::from_bits(0x7e).to_f8e5m2().to_f32(), 448.0);
+
+        // `f4e2m1`: nearest code, a tie to the lower code, saturates at 6.
+        assert_eq!(bf16::from_f32(2.5).to_f4e2m1().to_f32(), 2.0);
+        assert_eq!(f8e4m3::from_f32(-448.0).to_f4e2m1().to_f32(), -6.0);
+        assert_eq!(f8e5m2::from_f32(1.5).to_f4e2m1().to_f32(), 1.5);
+
+        // The conversions are `const fn`, so a chain folds in a `const` item.
+        const CHAINED: f8e4m3 = bf16::from_f32(1.5).to_f8e4m3();
+        assert_eq!(CHAINED.to_f32(), 1.5);
+    }
+
+    /// `f4e2m1::to_f8e4m3` is the hardware decode table: the composition through `f32` gives
+    /// each code's table entry, negative zero included.
+    #[test]
+    fn f4e2m1_to_f8e4m3_matches_decode_table() {
+        for code in 0..16u8 {
+            assert_eq!(
+                f4e2m1::from_bits(code).to_f8e4m3().to_bits(),
+                F4E2M1_TO_F8E4[usize::from(code)],
+                "code {code:#x}"
+            );
+        }
+    }
+
+    /// Every `f4e2m1` value is exact in `f8e5m2`: each code maps to the `f8e5m2` code of the same
+    /// sign, exponent and mantissa, negative zero included.
+    #[test]
+    fn f4e2m1_to_f8e5m2_is_exact() {
+        // `f8e5m2` codes of the `f4e2m1` magnitudes 0, 0.5, 1, 1.5, 2, 3, 4, 6.
+        const POSITIVE: [u8; 8] = [0x00, 0x38, 0x3c, 0x3e, 0x40, 0x42, 0x44, 0x46];
+        const SIGN: u8 = 0x80;
+        for code in 0..16u8 {
+            let magnitude = POSITIVE[usize::from(code & 0x7)];
+            let expected = if code & 0x8 == 0 { magnitude } else { magnitude | SIGN };
+            assert_eq!(
+                f4e2m1::from_bits(code).to_f8e5m2().to_bits(),
+                expected,
+                "code {code:#x}"
+            );
+        }
     }
 
     /// `bf16::from_f32` delegates to `half::bf16::from_f32_const`, which `half`'s own runtime

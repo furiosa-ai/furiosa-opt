@@ -100,14 +100,14 @@ pub(super) struct Slot {
     /// Whether a command moves host bytes the slot does not lease, which must not be freed before
     /// the slot ends.
     pub(super) borrowed: bool,
-    pub(super) access: Lease,
+    pub(super) access: Option<Lease>,
     pub(super) sequence: u64,
 }
 
 impl Slot {
     /// Release before publication or after every submitted CQE has confirmed quiescence.
     pub(super) fn release(&mut self, state: State) -> Option<Waker> {
-        self.access.clear();
+        self.access = None;
         self.entries.clear();
         self.borrowed = false;
         self.state = state;
@@ -116,7 +116,9 @@ impl Slot {
 
     /// Releases quiescent work with `error`, poisoning the host and device regions held for Write.
     pub(super) fn fail(&mut self, error: Error) -> Option<Waker> {
-        self.access.poison();
+        if let Some(access) = &self.access {
+            access.poison();
+        }
         self.release(State::Complete(Err(error)))
     }
 }
@@ -157,7 +159,7 @@ impl Slots {
                     waker: None,
                     entries: ArrayVec::new(),
                     borrowed: false,
-                    access: Lease::new(DEPTH as usize * 2),
+                    access: None,
                     sequence: 0,
                 })
             })

@@ -12,7 +12,7 @@ bincode2 = { package = "bincode", version = "2", default-features = false, featu
 thiserror-core = { package = "thiserror", version = "2.0.17", default-features = false }
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(backend, values("npu"))', 'cfg(furiosa_opt)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(backend, values("npu"))'] }
 
 [package]
 name = "furiosa-opt-bootloader"
@@ -27,7 +27,7 @@ doctest = false
 bench = false
 
 [dependencies]
-furiosa-opt-abi = { path = "abi", version = "0.10.0", default-features = false }
+furiosa-opt-abi = { path = "abi", version = "0.11.0", default-features = false }
 sha2 = { version = "0.10.9", default-features = false }
 
 [build-dependencies]

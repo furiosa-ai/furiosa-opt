@@ -24,9 +24,9 @@ pub mod lane_size {
     #[device(chip = 1)]
     pub fn valid_size_8(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, B]>,
-        output: &mut HbmTensor<i32, Chip, m![A, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        input_trf: &DramTensor<i8, Chip, m![R, B]>,
+        output: &mut DramTensor<i32, Chip, m![A, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, B]>(&mut device.tdma);
@@ -52,7 +52,7 @@ pub mod lane_size {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -62,9 +62,9 @@ pub mod cpacket_size {
     #[device(chip = 1)]
     pub fn valid_size_64(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, B]>,
-        output: &mut HbmTensor<i32, Chip, m![A, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        input_trf: &DramTensor<i8, Chip, m![R, B]>,
+        output: &mut DramTensor<i32, Chip, m![A, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, B]>(&mut device.tdma);
@@ -90,15 +90,15 @@ pub mod cpacket_size {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn valid_size_32(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B / 2]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, B / 2]>,
-        output: &mut HbmTensor<i32, Chip, m![A, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, B / 2]>,
+        input_trf: &DramTensor<i8, Chip, m![R, B / 2]>,
+        output: &mut DramTensor<i32, Chip, m![A, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B / 2]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, B / 2]>(&mut device.tdma);
@@ -124,7 +124,7 @@ pub mod cpacket_size {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -134,9 +134,9 @@ pub mod cpacket_mapping {
     #[device(chip = 1)]
     pub fn valid_one_collect_flit(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, E]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, E]>,
-        output: &mut HbmTensor<i32, Chip, m![A, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, E]>,
+        input_trf: &DramTensor<i8, Chip, m![R, E]>,
+        output: &mut DramTensor<i32, Chip, m![A, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, E]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, E]>(&mut device.tdma);
@@ -162,15 +162,15 @@ pub mod cpacket_mapping {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn valid_two_collect_flits(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, B]>,
-        output: &mut HbmTensor<i32, Chip, m![A, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        input_trf: &DramTensor<i8, Chip, m![R, B]>,
+        output: &mut DramTensor<i32, Chip, m![A, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, B]>(&mut device.tdma);
@@ -196,7 +196,7 @@ pub mod cpacket_mapping {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -206,9 +206,9 @@ pub mod time_broadcast {
     #[device(chip = 1)]
     pub fn valid_single_tiling(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, E]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, T, E]>,
-        output: &mut HbmTensor<i32, Chip, m![A, T, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, E]>,
+        input_trf: &DramTensor<i8, Chip, m![R, T, E]>,
+        output: &mut DramTensor<i32, Chip, m![A, T, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, E]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, T, E]>(&mut device.tdma);
@@ -234,15 +234,15 @@ pub mod time_broadcast {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn valid_double_tiling(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, E]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, U, T, E]>,
-        output: &mut HbmTensor<i32, Chip, m![A, U, T, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, E]>,
+        input_trf: &DramTensor<i8, Chip, m![R, U, T, E]>,
+        output: &mut DramTensor<i32, Chip, m![A, U, T, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, E]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, U, T, E]>(&mut device.tdma);
@@ -268,15 +268,15 @@ pub mod time_broadcast {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn valid_tiling_not_in_trf(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, E]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, E]>,
-        output: &mut HbmTensor<i32, Chip, m![A, T, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, E]>,
+        input_trf: &DramTensor<i8, Chip, m![R, E]>,
+        output: &mut DramTensor<i32, Chip, m![A, T, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, E]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, E]>(&mut device.tdma);
@@ -302,15 +302,15 @@ pub mod time_broadcast {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn valid_transposed_tiling(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, E]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, T, V, E]>,
-        output: &mut HbmTensor<i32, Chip, m![A, V, T, R # 8]>,
+        input: &DramTensor<i8, Chip, m![A, E]>,
+        input_trf: &DramTensor<i8, Chip, m![R, T, V, E]>,
+        output: &mut DramTensor<i32, Chip, m![A, V, T, R # 8]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, E]>(&mut device.tdma);
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, T, V, E]>(&mut device.tdma);
@@ -336,7 +336,7 @@ pub mod time_broadcast {
             .commit_trim::<m![R # 8]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -346,9 +346,9 @@ pub mod trf_mapping {
     #[device(chip = 1)]
     pub fn valid_mapping(
         device: &mut Device,
-        _input: &HbmTensor<i8, Chip, m![A, B]>,
-        input_trf: &HbmTensor<i8, Chip, m![R, B]>,
-        _output: &mut HbmTensor<i32, Chip, m![A, 1 # 8]>,
+        _input: &DramTensor<i8, Chip, m![A, B]>,
+        input_trf: &DramTensor<i8, Chip, m![R, B]>,
+        _output: &mut DramTensor<i32, Chip, m![A, 1 # 8]>,
     ) {
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, B]>(&mut device.tdma);
 
@@ -362,7 +362,7 @@ pub mod trf_mapping {
     }
 
     #[device(chip = 1)]
-    pub fn valid_unit_time_lane(device: &mut Device, input_trf: &HbmTensor<i8, Chip, m![E]>) {
+    pub fn valid_unit_time_lane(device: &mut Device, input_trf: &DramTensor<i8, Chip, m![E]>) {
         let trf_dm = input_trf.to_dm::<Cluster, Slice, m![E]>(&mut device.tdma);
 
         let _trf: TrfTensor<i8, Chip, Cluster, Slice, m![1], m![E]> = device
@@ -381,8 +381,8 @@ pub mod trf_size {
     #[device(chip = 1)]
     pub fn valid_to_trf_full(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        _output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        _output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let trf_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
 

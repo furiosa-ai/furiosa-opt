@@ -42,8 +42,8 @@ fn rms(values: &[f32], weight: &[bf16], eps: f32) -> Vec<f32> {
 async fn test_embedding() -> eyre::Result<()> {
     let mut device = Device::new(ops::embedding.topology())?;
 
-    let input = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut out = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
+    let input = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
+    let mut out = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
 
     launch(ops::embedding, (&mut device, &input, &mut out)).await?;
 
@@ -54,19 +54,25 @@ async fn test_embedding() -> eyre::Result<()> {
 async fn test_projection() -> eyre::Result<()> {
     let mut device = Device::new(ops::projection.topology())?;
 
-    let x = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
-    let q_weight = HostTensor::<bf16, m![Q, H]>::zero().to_hbm(&mut device.pdma).await?;
-    let k_weight = HostTensor::<bf16, m![P, H]>::zero().to_hbm(&mut device.pdma).await?;
-    let v_weight = HostTensor::<bf16, m![P, H]>::zero().to_hbm(&mut device.pdma).await?;
-    let input_rms_weight = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
-    let q_rms_weight = HostTensor::<bf16, m![D]>::zero().to_hbm(&mut device.pdma).await?;
-    let k_rms_weight = HostTensor::<bf16, m![D]>::zero().to_hbm(&mut device.pdma).await?;
-    let kv_offset = HostTensor::<i32, m![1]>::zero().to_hbm(&mut device.pdma).await?;
-    let cos = HostTensor::<bf16, m![D]>::zero().to_hbm(&mut device.pdma).await?;
-    let sin = HostTensor::<bf16, m![D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut k_cache = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut v_cache = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut q_out = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let x = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
+    let q_weight = HostTensor::<bf16, m![Q, H]>::zero().to_dram(&mut device.pdma).await?;
+    let k_weight = HostTensor::<bf16, m![P, H]>::zero().to_dram(&mut device.pdma).await?;
+    let v_weight = HostTensor::<bf16, m![P, H]>::zero().to_dram(&mut device.pdma).await?;
+    let input_rms_weight = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
+    let q_rms_weight = HostTensor::<bf16, m![D]>::zero().to_dram(&mut device.pdma).await?;
+    let k_rms_weight = HostTensor::<bf16, m![D]>::zero().to_dram(&mut device.pdma).await?;
+    let kv_offset = HostTensor::<i32, m![1]>::zero().to_dram(&mut device.pdma).await?;
+    let cos = HostTensor::<bf16, m![D]>::zero().to_dram(&mut device.pdma).await?;
+    let sin = HostTensor::<bf16, m![D]>::zero().to_dram(&mut device.pdma).await?;
+    let mut k_cache = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mut v_cache = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mut q_out = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
 
     launch(
         ops::projection,
@@ -103,51 +109,57 @@ async fn test_projection_matches_scalar_reference() -> eyre::Result<()> {
     let input_rms_weight = seeded_bf16(&mut rng, H::SIZE, 1.0);
     let q_rms_weight = seeded_bf16(&mut rng, D::SIZE, 1.0);
     let k_rms_weight = seeded_bf16(&mut rng, D::SIZE, 1.0);
-    let x_hbm = HostTensor::<bf16, m![H]>::from_vec(x.clone())
-        .to_hbm(&mut device.pdma)
+    let x_dram = HostTensor::<bf16, m![H]>::from_vec(x.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let q_weight_hbm = HostTensor::<bf16, m![Q, H]>::from_vec(q_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let q_weight_dram = HostTensor::<bf16, m![Q, H]>::from_vec(q_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let k_weight_hbm = HostTensor::<bf16, m![P, H]>::from_vec(k_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let k_weight_dram = HostTensor::<bf16, m![P, H]>::from_vec(k_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let v_weight_hbm = HostTensor::<bf16, m![P, H]>::from_vec(v_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let v_weight_dram = HostTensor::<bf16, m![P, H]>::from_vec(v_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let input_rms_hbm = HostTensor::<bf16, m![H]>::from_vec(input_rms_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let input_rms_dram = HostTensor::<bf16, m![H]>::from_vec(input_rms_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let q_rms_hbm = HostTensor::<bf16, m![D]>::from_vec(q_rms_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let q_rms_dram = HostTensor::<bf16, m![D]>::from_vec(q_rms_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let k_rms_hbm = HostTensor::<bf16, m![D]>::from_vec(k_rms_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let k_rms_dram = HostTensor::<bf16, m![D]>::from_vec(k_rms_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
     let offset = HostTensor::<i32, m![1]>::from_vec(vec![0])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let cos = HostTensor::<bf16, m![D]>::from_vec(vec![bf16::from_f32(1.0); D::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let sin = HostTensor::<bf16, m![D]>::from_vec(vec![bf16::from_f32(0.0); D::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut k_cache = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut v_cache = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut q_out = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let mut k_cache = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mut v_cache = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mut q_out = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
 
     launch(
         ops::projection,
         (
             &mut device,
-            &x_hbm,
-            &q_weight_hbm,
-            &k_weight_hbm,
-            &v_weight_hbm,
-            &input_rms_hbm,
-            &q_rms_hbm,
-            &k_rms_hbm,
+            &x_dram,
+            &q_weight_dram,
+            &k_weight_dram,
+            &v_weight_dram,
+            &input_rms_dram,
+            &q_rms_dram,
+            &k_rms_dram,
             &offset,
             &cos,
             &sin,
@@ -224,17 +236,34 @@ async fn test_projection_matches_scalar_reference() -> eyre::Result<()> {
 async fn test_attention_forward_first() -> eyre::Result<()> {
     let mut device = Device::new(ops::attention_forward_first.topology())?;
 
-    let q = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let k = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let v = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mask = HostTensor::<f32, m![T]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut max_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut sum_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut out_hbm = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let q = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let k = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let v = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mask = HostTensor::<f32, m![T]>::zero().to_dram(&mut device.pdma).await?;
+    let mut max_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut sum_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut out_dram = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
 
     launch(
         ops::attention_forward_first,
-        (&mut device, &q, &k, &v, &mask, &mut max_hbm, &mut sum_hbm, &mut out_hbm),
+        (
+            &mut device,
+            &q,
+            &k,
+            &v,
+            &mask,
+            &mut max_dram,
+            &mut sum_dram,
+            &mut out_dram,
+        ),
     )
     .await?;
 
@@ -245,17 +274,34 @@ async fn test_attention_forward_first() -> eyre::Result<()> {
 async fn test_attention_forward() -> eyre::Result<()> {
     let mut device = Device::new(ops::attention_forward.topology())?;
 
-    let q = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let k = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let v = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mask = HostTensor::<f32, m![T]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut max_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut sum_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut out_hbm = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let q = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let k = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let v = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mask = HostTensor::<f32, m![T]>::zero().to_dram(&mut device.pdma).await?;
+    let mut max_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut sum_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut out_dram = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
 
     launch(
         ops::attention_forward,
-        (&mut device, &q, &k, &v, &mask, &mut max_hbm, &mut sum_hbm, &mut out_hbm),
+        (
+            &mut device,
+            &q,
+            &k,
+            &v,
+            &mask,
+            &mut max_dram,
+            &mut sum_dram,
+            &mut out_dram,
+        ),
     )
     .await?;
 
@@ -276,17 +322,32 @@ async fn test_attention_forward_persists_running_max() -> eyre::Result<()> {
     let q = HostTensor::<bf16, m![N, G, D]>::from_vec(ones(N::SIZE * G::SIZE * D::SIZE));
     let k_one = HostTensor::<bf16, m![T, N, D]>::from_vec(ones(T::SIZE * N::SIZE * D::SIZE));
 
-    let q = q.to_hbm(&mut device.pdma).await?;
-    let k_one = k_one.to_hbm(&mut device.pdma).await?;
-    let k_zero = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let v = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mask = HostTensor::<f32, m![T]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut max_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut sum_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut out_hbm = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let q = q.to_dram(&mut device.pdma).await?;
+    let k_one = k_one.to_dram(&mut device.pdma).await?;
+    let k_zero = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let v = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mask = HostTensor::<f32, m![T]>::zero().to_dram(&mut device.pdma).await?;
+    let mut max_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut sum_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut out_dram = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
 
     for (chunk, k) in [&k_zero, &k_one, &k_zero].into_iter().enumerate() {
-        let args = (&mut device, &q, k, &v, &mask, &mut max_hbm, &mut sum_hbm, &mut out_hbm);
+        let args = (
+            &mut device,
+            &q,
+            k,
+            &v,
+            &mask,
+            &mut max_dram,
+            &mut sum_dram,
+            &mut out_dram,
+        );
         match chunk {
             0 => launch(ops::attention_forward_first, args).await?,
             _ => launch(ops::attention_forward, args).await?,
@@ -294,7 +355,7 @@ async fn test_attention_forward_persists_running_max() -> eyre::Result<()> {
     }
 
     let expected = (D::SIZE as f32).sqrt();
-    for max in max_hbm.to_host::<m![N, G]>(&mut device.pdma).await?.into_vec() {
+    for max in max_dram.to_host::<m![N, G]>(&mut device.pdma).await?.into_vec() {
         assert!((max - expected).abs() < 0.05, "running max {max} is not {expected}");
     }
 
@@ -310,38 +371,40 @@ async fn test_attention_two_chunks_matches_scalar_reference() -> eyre::Result<()
     let k1 = seeded_bf16(&mut rng, T::SIZE * N::SIZE * D::SIZE, 0.2);
     let v0 = seeded_bf16(&mut rng, T::SIZE * N::SIZE * D::SIZE, 0.2);
     let v1 = seeded_bf16(&mut rng, T::SIZE * N::SIZE * D::SIZE, 0.2);
-    let q_hbm = HostTensor::<bf16, m![N, G, D]>::from_vec(q.clone())
-        .to_hbm(&mut device.pdma)
+    let q_dram = HostTensor::<bf16, m![N, G, D]>::from_vec(q.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let k0_hbm = HostTensor::<bf16, m![T, N, D]>::from_vec(k0.clone())
-        .to_hbm(&mut device.pdma)
+    let k0_dram = HostTensor::<bf16, m![T, N, D]>::from_vec(k0.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let k1_hbm = HostTensor::<bf16, m![T, N, D]>::from_vec(k1.clone())
-        .to_hbm(&mut device.pdma)
+    let k1_dram = HostTensor::<bf16, m![T, N, D]>::from_vec(k1.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let v0_hbm = HostTensor::<bf16, m![T, N, D]>::from_vec(v0.clone())
-        .to_hbm(&mut device.pdma)
+    let v0_dram = HostTensor::<bf16, m![T, N, D]>::from_vec(v0.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let v1_hbm = HostTensor::<bf16, m![T, N, D]>::from_vec(v1.clone())
-        .to_hbm(&mut device.pdma)
+    let v1_dram = HostTensor::<bf16, m![T, N, D]>::from_vec(v1.clone())
+        .to_dram(&mut device.pdma)
         .await?;
     let mask = HostTensor::<f32, m![T]>::from_vec(vec![1.0; T::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut max_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut sum_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut out_hbm = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let mut max_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut sum_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut out_dram = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
     launch(
         ops::attention_forward_first,
         (
             &mut device,
-            &q_hbm,
-            &k0_hbm,
-            &v0_hbm,
+            &q_dram,
+            &k0_dram,
+            &v0_dram,
             &mask,
-            &mut max_hbm,
-            &mut sum_hbm,
-            &mut out_hbm,
+            &mut max_dram,
+            &mut sum_dram,
+            &mut out_dram,
         ),
     )
     .await?;
@@ -349,13 +412,13 @@ async fn test_attention_two_chunks_matches_scalar_reference() -> eyre::Result<()
         ops::attention_forward,
         (
             &mut device,
-            &q_hbm,
-            &k1_hbm,
-            &v1_hbm,
+            &q_dram,
+            &k1_dram,
+            &v1_dram,
             &mask,
-            &mut max_hbm,
-            &mut sum_hbm,
-            &mut out_hbm,
+            &mut max_dram,
+            &mut sum_dram,
+            &mut out_dram,
         ),
     )
     .await?;
@@ -395,15 +458,15 @@ async fn test_attention_two_chunks_matches_scalar_reference() -> eyre::Result<()
             expected[head * D::SIZE + d] /= expected_sum[head];
         }
     }
-    let sums = sum_hbm.to_host::<m![N, G]>(&mut device.pdma).await?.into_vec();
-    let actual = out_hbm.to_host::<m![N, G, D]>(&mut device.pdma).await?.into_vec();
+    let sums = sum_dram.to_host::<m![N, G]>(&mut device.pdma).await?.into_vec();
+    let actual = out_dram.to_host::<m![N, G, D]>(&mut device.pdma).await?.into_vec();
     let actual_normalized: Vec<_> = actual
         .iter()
         .enumerate()
         .map(|(index, value)| bf16::from_f32(value.to_f32() / sums[index / D::SIZE]))
         .collect();
     assert_close(&actual_normalized, &expected, 0.12, 0.12);
-    for (actual, expected) in max_hbm
+    for (actual, expected) in max_dram
         .to_host::<m![N, G]>(&mut device.pdma)
         .await?
         .into_vec()
@@ -421,7 +484,7 @@ async fn test_attention_two_chunks_matches_scalar_reference() -> eyre::Result<()
 
 /// Wires one host-prepared token through projection, one attention chunk, and decoder.
 /// Zero weights make the independent end-to-end oracle the residual identity while still
-/// exercising the real tensor shapes and intermediate HBM boundaries.
+/// exercising the real tensor shapes and intermediate DRAM boundaries.
 #[tokio::test]
 async fn test_decoder_step_wires_kernel_boundaries() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(0x_dec0de);
@@ -432,48 +495,54 @@ async fn test_decoder_step_wires_kernel_boundaries() -> eyre::Result<()> {
     let zeros_p = vec![bf16::from_f32(0.0); P::SIZE * H::SIZE];
     let zeros_h = vec![bf16::from_f32(0.0); H::SIZE];
     let zeros_l = vec![bf16::from_f32(0.0); L::SIZE * H::SIZE];
-    let input_hbm = HostTensor::<bf16, m![H]>::from_vec(input)
-        .to_hbm(&mut device.pdma)
+    let input_dram = HostTensor::<bf16, m![H]>::from_vec(input)
+        .to_dram(&mut device.pdma)
         .await?;
     let q_weight = HostTensor::<bf16, m![Q, H]>::from_vec(zeros_q)
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let k_weight = HostTensor::<bf16, m![P, H]>::from_vec(zeros_p.clone())
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let v_weight = HostTensor::<bf16, m![P, H]>::from_vec(zeros_p)
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let rms_hbm = HostTensor::<bf16, m![H]>::from_vec(vec![bf16::from_f32(1.0); H::SIZE])
-        .to_hbm(&mut device.pdma)
+    let rms_dram = HostTensor::<bf16, m![H]>::from_vec(vec![bf16::from_f32(1.0); H::SIZE])
+        .to_dram(&mut device.pdma)
         .await?;
     let q_rms = HostTensor::<bf16, m![D]>::from_vec(vec![bf16::from_f32(1.0); D::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let k_rms = HostTensor::<bf16, m![D]>::from_vec(vec![bf16::from_f32(1.0); D::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let offset = HostTensor::<i32, m![1]>::from_vec(vec![0])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let cos = HostTensor::<bf16, m![D]>::from_vec(vec![bf16::from_f32(1.0); D::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let sin = HostTensor::<bf16, m![D]>::from_vec(vec![bf16::from_f32(0.0); D::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut k_cache = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut v_cache = HostTensor::<bf16, m![T, N, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut q_out = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let mut k_cache = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mut v_cache = HostTensor::<bf16, m![T, N, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let mut q_out = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
     launch(
         ops::projection,
         (
             &mut device,
-            &input_hbm,
+            &input_dram,
             &q_weight,
             &k_weight,
             &v_weight,
-            &rms_hbm,
+            &rms_dram,
             &q_rms,
             &k_rms,
             &offset,
@@ -486,11 +555,13 @@ async fn test_decoder_step_wires_kernel_boundaries() -> eyre::Result<()> {
     )
     .await?;
     let mask = HostTensor::<f32, m![T]>::from_vec(vec![1.0; T::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut max_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut sum_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut attn_out = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
+    let mut max_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut sum_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut attn_out = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
     launch(
         ops::attention_forward_first,
         (
@@ -499,37 +570,37 @@ async fn test_decoder_step_wires_kernel_boundaries() -> eyre::Result<()> {
             &k_cache,
             &v_cache,
             &mask,
-            &mut max_hbm,
-            &mut sum_hbm,
+            &mut max_dram,
+            &mut sum_dram,
             &mut attn_out,
         ),
     )
     .await?;
-    let mut residual_hbm = HostTensor::<bf16, m![H]>::from_vec(residual.clone())
-        .to_hbm(&mut device.pdma)
+    let mut residual_dram = HostTensor::<bf16, m![H]>::from_vec(residual.clone())
+        .to_dram(&mut device.pdma)
         .await?;
     let o_weight = HostTensor::<bf16, m![H, Q]>::from_vec(vec![bf16::from_f32(0.0); H::SIZE * Q::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let post = HostTensor::<bf16, m![H]>::from_vec(zeros_h)
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let up = HostTensor::<bf16, m![L, H]>::from_vec(zeros_l.clone())
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let gate = HostTensor::<bf16, m![L, H]>::from_vec(zeros_l)
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let down = HostTensor::<bf16, m![H, L]>::from_vec(vec![bf16::from_f32(0.0); H::SIZE * L::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     launch(
         ops::decoder,
         (
             &mut device,
             &attn_out,
-            &sum_hbm,
-            &mut residual_hbm,
+            &sum_dram,
+            &mut residual_dram,
             &o_weight,
             &post,
             &up,
@@ -539,7 +610,7 @@ async fn test_decoder_step_wires_kernel_boundaries() -> eyre::Result<()> {
     )
     .await?;
     assert_close(
-        &residual_hbm.to_host::<m![H]>(&mut device.pdma).await?.into_vec(),
+        &residual_dram.to_host::<m![H]>(&mut device.pdma).await?.into_vec(),
         &residual.iter().map(|value| value.to_f32()).collect::<Vec<_>>(),
         0.05,
         0.05,
@@ -552,22 +623,24 @@ async fn test_decoder_step_wires_kernel_boundaries() -> eyre::Result<()> {
 async fn test_decoder() -> eyre::Result<()> {
     let mut device = Device::new(ops::decoder.topology())?;
 
-    let x = HostTensor::<bf16, m![N, G, D]>::zero().to_hbm(&mut device.pdma).await?;
-    let sum_hbm = HostTensor::<f32, m![N, G]>::zero().to_hbm(&mut device.pdma).await?;
-    let mut rx_hbm = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
-    let o_weight = HostTensor::<bf16, m![H, Q]>::zero().to_hbm(&mut device.pdma).await?;
-    let post_rms_weight = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
-    let up_weight = HostTensor::<bf16, m![L, H]>::zero().to_hbm(&mut device.pdma).await?;
-    let gate_weight = HostTensor::<bf16, m![L, H]>::zero().to_hbm(&mut device.pdma).await?;
-    let down_weight = HostTensor::<bf16, m![H, L]>::zero().to_hbm(&mut device.pdma).await?;
+    let x = HostTensor::<bf16, m![N, G, D]>::zero()
+        .to_dram(&mut device.pdma)
+        .await?;
+    let sum_dram = HostTensor::<f32, m![N, G]>::zero().to_dram(&mut device.pdma).await?;
+    let mut rx_dram = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
+    let o_weight = HostTensor::<bf16, m![H, Q]>::zero().to_dram(&mut device.pdma).await?;
+    let post_rms_weight = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
+    let up_weight = HostTensor::<bf16, m![L, H]>::zero().to_dram(&mut device.pdma).await?;
+    let gate_weight = HostTensor::<bf16, m![L, H]>::zero().to_dram(&mut device.pdma).await?;
+    let down_weight = HostTensor::<bf16, m![H, L]>::zero().to_dram(&mut device.pdma).await?;
 
     launch(
         ops::decoder,
         (
             &mut device,
             &x,
-            &sum_hbm,
-            &mut rx_hbm,
+            &sum_dram,
+            &mut rx_dram,
             &o_weight,
             &post_rms_weight,
             &up_weight,
@@ -591,42 +664,42 @@ async fn test_decoder_matches_scalar_reference() -> eyre::Result<()> {
     let up_weight = seeded_bf16(&mut rng, L::SIZE * H::SIZE, 0.01);
     let gate_weight = seeded_bf16(&mut rng, L::SIZE * H::SIZE, 0.01);
     let down_weight = seeded_bf16(&mut rng, H::SIZE * L::SIZE, 0.01);
-    let x_hbm = HostTensor::<bf16, m![N, G, D]>::from_vec(x.clone())
-        .to_hbm(&mut device.pdma)
+    let x_dram = HostTensor::<bf16, m![N, G, D]>::from_vec(x.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let sum_hbm = HostTensor::<f32, m![N, G]>::from_vec(vec![1.0; N::SIZE * G::SIZE])
-        .to_hbm(&mut device.pdma)
+    let sum_dram = HostTensor::<f32, m![N, G]>::from_vec(vec![1.0; N::SIZE * G::SIZE])
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut residual_hbm = HostTensor::<bf16, m![H]>::from_vec(residual.clone())
-        .to_hbm(&mut device.pdma)
+    let mut residual_dram = HostTensor::<bf16, m![H]>::from_vec(residual.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let o_hbm = HostTensor::<bf16, m![H, Q]>::from_vec(o_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let o_dram = HostTensor::<bf16, m![H, Q]>::from_vec(o_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let post_hbm = HostTensor::<bf16, m![H]>::from_vec(post_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let post_dram = HostTensor::<bf16, m![H]>::from_vec(post_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let up_hbm = HostTensor::<bf16, m![L, H]>::from_vec(up_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let up_dram = HostTensor::<bf16, m![L, H]>::from_vec(up_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let gate_hbm = HostTensor::<bf16, m![L, H]>::from_vec(gate_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let gate_dram = HostTensor::<bf16, m![L, H]>::from_vec(gate_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let down_hbm = HostTensor::<bf16, m![H, L]>::from_vec(down_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let down_dram = HostTensor::<bf16, m![H, L]>::from_vec(down_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
     launch(
         ops::decoder,
         (
             &mut device,
-            &x_hbm,
-            &sum_hbm,
-            &mut residual_hbm,
-            &o_hbm,
-            &post_hbm,
-            &up_hbm,
-            &gate_hbm,
-            &down_hbm,
+            &x_dram,
+            &sum_dram,
+            &mut residual_dram,
+            &o_dram,
+            &post_dram,
+            &up_dram,
+            &gate_dram,
+            &down_dram,
         ),
     )
     .await?;
@@ -660,7 +733,7 @@ async fn test_decoder_matches_scalar_reference() -> eyre::Result<()> {
             .sum::<f32>();
     }
     assert_close(
-        &residual_hbm.to_host::<m![H]>(&mut device.pdma).await?.into_vec(),
+        &residual_dram.to_host::<m![H]>(&mut device.pdma).await?.into_vec(),
         &expected,
         0.25,
         0.2,
@@ -673,12 +746,12 @@ async fn test_decoder_matches_scalar_reference() -> eyre::Result<()> {
 async fn test_final_layer() -> eyre::Result<()> {
     let mut device = Device::new(ops::final_layer.topology())?;
 
-    let input = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
-    let rms_weight = HostTensor::<bf16, m![H]>::zero().to_hbm(&mut device.pdma).await?;
+    let input = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
+    let rms_weight = HostTensor::<bf16, m![H]>::zero().to_dram(&mut device.pdma).await?;
     let lm_head_weight = HostTensor::<bf16, m![W # 155648 / 8192, W # 155648 % 8192, H]>::zero()
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut out = HostTensor::<bf16, m![Wp]>::zero().to_hbm(&mut device.pdma).await?;
+    let mut out = HostTensor::<bf16, m![Wp]>::zero().to_dram(&mut device.pdma).await?;
 
     launch(
         ops::final_layer,
@@ -699,19 +772,19 @@ async fn test_final_layer_matches_scalar_reference() -> eyre::Result<()> {
     for row in 0..W::SIZE {
         lm_head_weight[row * H::SIZE] = bf16::from_f32((row % 17) as f32 * 0.01 - 0.08);
     }
-    let input_hbm = HostTensor::<bf16, m![H]>::from_vec(input.clone())
-        .to_hbm(&mut device.pdma)
+    let input_dram = HostTensor::<bf16, m![H]>::from_vec(input.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let rms_hbm = HostTensor::<bf16, m![H]>::from_vec(rms_weight.clone())
-        .to_hbm(&mut device.pdma)
+    let rms_dram = HostTensor::<bf16, m![H]>::from_vec(rms_weight.clone())
+        .to_dram(&mut device.pdma)
         .await?;
-    let weight_hbm = HostTensor::<bf16, m![W # 155648 / 8192, W # 155648 % 8192, H]>::from_vec(lm_head_weight)
-        .to_hbm(&mut device.pdma)
+    let weight_dram = HostTensor::<bf16, m![W # 155648 / 8192, W # 155648 % 8192, H]>::from_vec(lm_head_weight)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut out_hbm = HostTensor::<bf16, m![Wp]>::zero().to_hbm(&mut device.pdma).await?;
+    let mut out_dram = HostTensor::<bf16, m![Wp]>::zero().to_dram(&mut device.pdma).await?;
     launch(
         ops::final_layer,
-        (&mut device, &input_hbm, &rms_hbm, &weight_hbm, &mut out_hbm),
+        (&mut device, &input_dram, &rms_dram, &weight_dram, &mut out_dram),
     )
     .await?;
 
@@ -720,7 +793,7 @@ async fn test_final_layer_matches_scalar_reference() -> eyre::Result<()> {
     let expected: Vec<_> = (0..W::SIZE)
         .map(|row| normalized[0] * ((row % 17) as f32 * 0.01 - 0.08))
         .collect();
-    let actual = out_hbm.to_host::<m![Wp]>(&mut device.pdma).await?.into_vec();
+    let actual = out_dram.to_host::<m![Wp]>(&mut device.pdma).await?.into_vec();
     assert_close(&actual[..W::SIZE], &expected, 0.08, 0.08);
 
     Ok(())

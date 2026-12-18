@@ -1,19 +1,22 @@
 [package]
 name = "furiosa-opt-abi"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "ABI contracts shared by the Furiosa Opt host and device runtimes."
 publish = { workspace = true }
 
 [features]
-default = ["alloc"]
+default = ["alloc", "image"]
 alloc = []
-# With `alloc`, also the compiler image format.
+image = ["alloc", "dep:object", "dep:serde", "dep:serde_json"]
 bincode = ["dep:bincode2"]
 
 [dependencies]
 bincode2 = { workspace = true, optional = true }
+object = { version = "0.40", default-features = false, features = ["elf", "read_core", "write_core"], optional = true }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
+serde_json = { version = "1", default-features = false, features = ["alloc"], optional = true }
 thiserror-core = { workspace = true }
 zerocopy = { version = "0.8", default-features = false, features = ["derive"] }
 

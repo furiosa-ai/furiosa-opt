@@ -57,6 +57,16 @@ impl Buffer {
         Ok(self.slice(bytes)?.retain())
     }
 
+    /// Another owner of this buffer's bytes and `next`'s, when `next` starts where this one ends in
+    /// the same allocation; `None` otherwise.
+    pub fn join(&self, next: &Buffer) -> Option<Self> {
+        (Arc::ptr_eq(&self.allocation, &next.allocation) && self.offset + self.len == next.offset).then(|| Self {
+            offset: self.offset,
+            len: self.len + next.len,
+            allocation: Arc::clone(&self.allocation),
+        })
+    }
+
     /// Whether `allocations` placed this buffer; a device refuses any other as
     /// [`Error::ForeignBuffer`].
     pub fn belongs_to(&self, allocator: &Arc<Allocator>) -> bool {
@@ -290,5 +300,17 @@ mod tests {
         let (head, tail) = buffer.split_at(128).unwrap();
         assert_eq!((tail.addr(), tail.len()), (head.addr() + 128, 128));
         assert_eq!(tail.split_at(129).err(), outside);
+    }
+
+    /// Only a buffer that starts where another ends in the same allocation joins it.
+    #[test]
+    fn joins_only_adjacent_buffers_of_one_allocation() {
+        let allocator = crate::test::allocator(0..2048, 2048);
+        let (head, tail) = allocator.alloc(Kind::Dram, 512).unwrap().split_at(128).unwrap();
+        let joined = head.join(&tail).unwrap();
+        assert_eq!((joined.addr(), joined.len()), (head.addr(), 512));
+        assert!(tail.join(&head).is_none());
+        let other = allocator.alloc(Kind::Dram, 512).unwrap();
+        assert!(tail.join(&other).is_none());
     }
 }

@@ -6,7 +6,7 @@ That single chapter owns the source-backed device and host-oracle walkthroughs f
 
 Validation meanings and caveats are defined only in [Kernel Validation](./quick-start/kernel-validation.md).
 
-HBM is high-bandwidth memory used for host transfers, and DM is on-chip data memory used by the Tensor Unit.
+DRAM is high-bandwidth memory used for host transfers, and DM is on-chip data memory used by the Tensor Unit.
 
 After these basic patterns, continue through Mapping, Moving, Computing, End-to-End Cases, Scheduling, and Tools.
 The subsystem chapters now own the matching advanced examples, while End-to-End Cases collects composed model tutorials.

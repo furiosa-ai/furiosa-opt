@@ -12,8 +12,8 @@ pub mod cluster_size {
     #[device(chip = 1)]
     pub fn valid_cluster_size(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
 
@@ -26,7 +26,7 @@ pub mod cluster_size {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -36,8 +36,8 @@ pub mod slice_size {
     #[device(chip = 1)]
     pub fn valid_slice_size(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
 
@@ -50,6 +50,6 @@ pub mod slice_size {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }

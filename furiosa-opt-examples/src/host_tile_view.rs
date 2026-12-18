@@ -21,8 +21,8 @@ pub type SmallRowMut = m![1 #{!} 64, H];
 #[device(chip = 1)]
 pub fn tile_move(
     device: &mut Device,
-    input: HbmTensorView<'_, bf16, Chip, SmallRow>,
-    out: HbmTensorViewMut<'_, bf16, Chip, SmallRowMut>,
+    input: DramTensorView<'_, bf16, Chip, SmallRow>,
+    out: DramTensorViewMut<'_, bf16, Chip, SmallRowMut>,
 ) {
-    input.to_hbm_view(&mut device.tdma, out);
+    input.to_dram_view(&mut device.tdma, out);
 }

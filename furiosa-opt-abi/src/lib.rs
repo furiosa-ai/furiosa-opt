@@ -11,7 +11,7 @@ extern crate thiserror_core as thiserror;
 pub mod bootloader;
 pub mod doorbell;
 pub mod executable;
-#[cfg(all(feature = "alloc", feature = "bincode"))]
+#[cfg(feature = "image")]
 pub mod image;
 pub mod memory;
 pub mod mmio;
@@ -25,6 +25,7 @@ pub mod arch {
 
 /// Number of chips and processing elements per chip in a compiled program or opened device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "image", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "bincode", derive(bincode::Encode, bincode::Decode))]
 pub struct Topology {
     pub chips: u8,

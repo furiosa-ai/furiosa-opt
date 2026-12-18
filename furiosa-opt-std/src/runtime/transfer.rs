@@ -1,9 +1,9 @@
-//! Untyped host-HBM copies: `to_hbm` on host bytes and `to_host` on device bytes, as tensors move.
+//! Untyped host-DRAM copies: `to_dram` on host bytes and `to_host` on device bytes, as tensors move.
 
 use std::future::Future;
 
 use super::{
-    HbmBuffer, HbmBufferSlice, HbmBufferSliceMut, HostBuffer, HostBufferSlice, HostBufferSliceMut, Issued, Kind,
+    DramBuffer, DramBufferSlice, DramBufferSliceMut, HostBuffer, HostBufferSlice, HostBufferSliceMut, Issued, Kind,
     Prepared, Submitted, Work,
 };
 use crate::Error;
@@ -11,11 +11,11 @@ use crate::backend::Backend;
 use crate::context::{Dma, DmaContext};
 
 impl<B: Backend> DmaContext<{ Dma::Pcie }, B> {
-    /// Copies host bytes into existing HBM slices in one runtime write, in pair order.
+    /// Copies host bytes into existing DRAM slices in one runtime write, in pair order.
     /// A length mismatch in any pair refuses the whole batch before copying.
-    pub fn to_hbm<'a>(
+    pub fn to_dram<'a>(
         &'a mut self,
-        pairs: impl IntoIterator<Item = (impl Into<HostBufferSlice<'a>>, impl Into<HbmBufferSliceMut<'a, B>>)>,
+        pairs: impl IntoIterator<Item = (impl Into<HostBufferSlice<'a>>, impl Into<DramBufferSliceMut<'a, B>>)>,
     ) -> Prepared<impl Future<Output = Result<(), Error>>> {
         let pairs = pairs
             .into_iter()
@@ -31,33 +31,51 @@ impl<B: Backend> DmaContext<{ Dma::Pcie }, B> {
             B::write(self.device(), pairs).await
         })
     }
+
+    /// Copies existing DRAM slices into host bytes in one runtime read, in pair order.
+    /// A length mismatch in any pair refuses the whole batch before copying.
+    pub fn to_host<'a>(
+        &'a mut self,
+        pairs: impl IntoIterator<Item = (impl Into<DramBufferSlice<'a, B>>, impl Into<HostBufferSliceMut<'a>>)>,
+    ) -> Prepared<impl Future<Output = Result<(), Error>>> {
+        let pairs = pairs
+            .into_iter()
+            .map(|(from, host)| (from.into(), host.into()))
+            .collect::<Vec<_>>();
+        Prepared::new(async move {
+            if pairs.iter().any(|(from, host)| host.0.len() != from.region.host_len()) {
+                return Err(Error::Invalid("the host bytes do not match the memory on its chips"));
+            }
+            B::read(self.device(), pairs).await
+        })
+    }
 }
 
 impl HostBuffer {
-    /// Prepares a copy of these bytes to HBM; see [`HostBufferSlice::to_hbm`].
-    pub fn to_hbm<'t, B: Backend>(&'t self, dma: &'t mut DmaContext<{ Dma::Pcie }, B>) -> Prepared<ToHbm<'t, B>> {
-        HostBufferSlice::from(self).to_hbm(dma)
+    /// Prepares a copy of these bytes to DRAM; see [`HostBufferSlice::to_dram`].
+    pub fn to_dram<'t, B: Backend>(&'t self, dma: &'t mut DmaContext<{ Dma::Pcie }, B>) -> Prepared<ToDram<'t, B>> {
+        HostBufferSlice::from(self).to_dram(dma)
     }
 }
 
 impl<'t> HostBufferSlice<'t> {
-    /// Prepares a copy of these bytes to HBM, once the device work submitted before it on the
+    /// Prepares a copy of these bytes to DRAM, once the device work submitted before it on the
     /// destination ended: `.await` copies them into a fresh buffer that holds an
     /// equal share on every chip, `.output(to)` into existing memory whose chips hold exactly these
     /// bytes, chip after chip in rank order.
-    pub fn to_hbm<B: Backend>(self, dma: &'t mut DmaContext<{ Dma::Pcie }, B>) -> Prepared<ToHbm<'t, B>> {
-        Prepared::new(ToHbm { from: self, dma })
+    pub fn to_dram<B: Backend>(self, dma: &'t mut DmaContext<{ Dma::Pcie }, B>) -> Prepared<ToDram<'t, B>> {
+        Prepared::new(ToDram { from: self, dma })
     }
 }
 
-impl<B: Backend> HbmBuffer<B> {
-    /// Prepares a copy of this buffer to the host; see [`HbmBufferSlice::to_host`].
+impl<B: Backend> DramBuffer<B> {
+    /// Prepares a copy of this buffer to the host; see [`DramBufferSlice::to_host`].
     pub fn to_host<'t>(&'t self, dma: &'t mut DmaContext<{ Dma::Pcie }, B>) -> Prepared<ToHost<'t, B>> {
-        HbmBufferSlice::from(self).to_host(dma)
+        DramBufferSlice::from(self).to_host(dma)
     }
 }
 
-impl<'t, B: Backend> HbmBufferSlice<'t, B> {
+impl<'t, B: Backend> DramBufferSlice<'t, B> {
     /// Prepares a copy of this memory to the host, chip after chip in rank order, once the device
     /// work submitted before it that writes the memory ended: `.await` copies it into a fresh
     /// [`HostBuffer`], `.output(to)` into host bytes of exactly its length.
@@ -66,23 +84,23 @@ impl<'t, B: Backend> HbmBufferSlice<'t, B> {
     }
 }
 
-/// A host-to-HBM copy of bytes, as a [`Prepared`] holds it; see [`HostBufferSlice::to_hbm`].
+/// A host-to-DRAM copy of bytes, as a [`Prepared`] holds it; see [`HostBufferSlice::to_dram`].
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct ToHbm<'t, B: Backend> {
+pub struct ToDram<'t, B: Backend> {
     from: HostBufferSlice<'t>,
     dma: &'t mut DmaContext<{ Dma::Pcie }, B>,
 }
 
-impl<B: Backend> ToHbm<'_, B> {
-    async fn write(self, to: HbmBufferSliceMut<'_, B>) -> Result<(), Error> {
-        self.dma.to_hbm([(self.from, to)]).await
+impl<B: Backend> ToDram<'_, B> {
+    async fn write(self, to: DramBufferSliceMut<'_, B>) -> Result<(), Error> {
+        self.dma.to_dram([(self.from, to)]).await
     }
 }
 
-impl<'t, B: Backend> Work for ToHbm<'t, B> {
-    type Output = HbmBuffer<B>;
-    type Future = Issued<impl Future<Output = Result<HbmBuffer<B>, Error>>>;
+impl<'t, B: Backend> Work for ToDram<'t, B> {
+    type Output = DramBuffer<B>;
+    type Future = Issued<impl Future<Output = Result<DramBuffer<B>, Error>>>;
 
     fn submit(self) -> Submitted<Self::Future> {
         async move {
@@ -91,35 +109,32 @@ impl<'t, B: Backend> Work for ToHbm<'t, B> {
             if !len.is_multiple_of(chips) {
                 return Err(Error::Invalid("the host bytes do not split evenly across the chips"));
             }
-            let mut buffer = HbmBuffer(B::alloc(self.dma.device(), Kind::Dram, len / chips)?);
-            self.write(HbmBufferSliceMut::from(&mut buffer)).await?;
+            let mut buffer = DramBuffer(B::alloc(self.dma.device(), Kind::Dram, len / chips)?);
+            self.write(DramBufferSliceMut::from(&mut buffer)).await?;
             Ok(buffer)
         }
         .submit()
     }
 }
 
-impl<'t, B: Backend> Prepared<ToHbm<'t, B>> {
-    /// Copies into `to`, a buffer or a [`HbmBuffer::slice_mut`] of one, instead of a fresh buffer.
-    pub fn output(self, to: impl Into<HbmBufferSliceMut<'t, B>>) -> Prepared<impl Future<Output = Result<(), Error>>> {
+impl<'t, B: Backend> Prepared<ToDram<'t, B>> {
+    /// Copies into `to`, a buffer or a [`DramBuffer::slice_mut`] of one, instead of a fresh buffer.
+    pub fn output(self, to: impl Into<DramBufferSliceMut<'t, B>>) -> Prepared<impl Future<Output = Result<(), Error>>> {
         Prepared::new(self.into_work().write(to.into()))
     }
 }
 
-/// An HBM-to-host copy of bytes, as a [`Prepared`] holds it; see [`HbmBufferSlice::to_host`].
+/// A DRAM-to-host copy of bytes, as a [`Prepared`] holds it; see [`DramBufferSlice::to_host`].
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct ToHost<'t, B: Backend> {
-    from: HbmBufferSlice<'t, B>,
+    from: DramBufferSlice<'t, B>,
     dma: &'t mut DmaContext<{ Dma::Pcie }, B>,
 }
 
 impl<B: Backend> ToHost<'_, B> {
     async fn read(self, to: HostBufferSliceMut<'_>) -> Result<(), Error> {
-        if to.0.len() != self.from.region.host_len() {
-            return Err(Error::Invalid("the host bytes do not match the memory on its chips"));
-        }
-        B::read(self.dma.device(), self.from, to).await
+        self.dma.to_host([(self.from, to)]).await
     }
 }
 

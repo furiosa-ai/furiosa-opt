@@ -16,7 +16,7 @@ Follow `docs/src/quick-start.md` for the kernel quality model and verified patte
    ```bash
    cargo furiosa-opt compile <device-function>
    cargo test --release --bin <name>
-   cargo furiosa-opt compile <device-function> --dump-schedule schedule.json
+   cargo furiosa-opt compile <device-function> --exact --emit schedule -o schedule.json
    ```
 
    Run an NPU test when hardware is available.

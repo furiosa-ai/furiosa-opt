@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn unittest_assert_dma_layout_min_align_one_is_noop() {
-        // DM→HBM / HBM→HBM use min_align = 1, where both the tail-end check
+        // DM→DRAM / DRAM→DRAM use min_align = 1, where both the tail-end check
         // and the stride-alignment check trivially pass. This pins that
         // contract so future refactors of either check cannot regress the
         // DRAM-write path.

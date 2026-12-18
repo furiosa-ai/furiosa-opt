@@ -1,11 +1,16 @@
 //! The kernel driver's interface: device nodes, mapping offsets, ioctl payloads and calls, and
 //! sysfs.
 
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::arch::rngd::{DOORBELLS, MAX_CHIPS};
+use crate::{Error, Result};
 
 pub(crate) mod map;
+pub(crate) mod usage;
 pub(crate) mod window;
 
 /// Where every chip's device nodes are.
@@ -30,6 +35,51 @@ pub(crate) const URING_CMD_SCATTER_READ: u32 = 0;
 pub(crate) const URING_CMD_SCATTER_WRITE: u32 = 1;
 pub(crate) const URING_CMD_DMABUF_READ: u32 = 3;
 pub(crate) const URING_CMD_DMABUF_WRITE: u32 = 4;
+
+// TODO: generate `Usage` (`struct hbm_alloc_status`), `ALLOC_STATUS_*`, and
+// `NPU_PE_MMAP_REGION_ALLOC_STATUS` with bindgen from the driver's `npu_mgmt_uapi.h` once the
+// header is cleared for public release.
+/// Offset of the [`Usage`] page in a cluster node's mmap (`NPU_PE_MMAP_REGION_ALLOC_STATUS`).
+const ALLOC_STATUS_REGION: i64 = 0;
+/// What the driver checks in a [`Usage`] page before it trusts it (`ALLOC_STATUS_MAGIC`).
+const ALLOC_STATUS_MAGIC: u64 = 0xA110_CA705;
+/// The [`Usage`] layout this runtime writes (`ALLOC_STATUS_VERSION`).
+const ALLOC_STATUS_VERSION: u32 = 1;
+
+/// The device memory a process holds, as a cluster's [`ALLOC_STATUS_REGION`] page shows it to
+/// `furiosa-smi`: `struct hbm_alloc_status` in the driver's `npu_mgmt_uapi.h`. The driver reads it
+/// under a seqlock, so `seq` is odd while its writer changes the rest.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Usage {
+    pub(crate) seq: u64,
+    pub(crate) magic: u64,
+    pub(crate) version: u32,
+    pub(crate) reserved: u32,
+    pub(crate) dram_capacity: u64,
+    pub(crate) dram_usage: u64,
+    pub(crate) dram_available: u64,
+    pub(crate) shared_capacity: u64,
+    pub(crate) shared_usage: u64,
+    pub(crate) shared_available: u64,
+    pub(crate) sram_capacity: u32,
+    pub(crate) sram_usage: u32,
+    pub(crate) sram_available: u32,
+    pub(crate) inst_capacity: u32,
+    pub(crate) inst_usage: u32,
+    pub(crate) inst_available: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Usage>() == 96);
+    assert!(std::mem::offset_of!(Usage, seq) == 0);
+    assert!(std::mem::offset_of!(Usage, magic) == 8);
+    assert!(std::mem::offset_of!(Usage, version) == 16);
+    assert!(std::mem::offset_of!(Usage, dram_capacity) == 24);
+    assert!(std::mem::offset_of!(Usage, shared_capacity) == 48);
+    assert!(std::mem::offset_of!(Usage, sram_capacity) == 72);
+    assert!(std::mem::offset_of!(Usage, inst_capacity) == 84);
+};
 
 /// The signed bootloader to verify and start on the PEs in `pe_ids` once their node opens.
 #[repr(C, packed)]
@@ -147,6 +197,35 @@ pub(crate) struct DmabufCommand {
 
 pub(crate) fn node(chip: u8, name: &str) -> String {
     format!("{NODES}/npu{chip}{name}")
+}
+
+/// Host-usable HBM window size in bytes for `chip` from `NPU_GET_AVAILABLE_DRAM`, rounded down to
+/// 4 KiB pages as `NPU_MGMT_SET_PE_ATU` requires and cached process-wide.
+pub(crate) fn dram_size(chip: u8) -> Result<u64> {
+    const PAGE_SIZE: u64 = super::dram::PAGE as u64;
+    static DRAM_SIZE: OnceLock<u64> = OnceLock::new();
+    if let Some(&size) = DRAM_SIZE.get() {
+        return Ok(size);
+    }
+    let path = node(chip, "bar4");
+    let bar = File::options()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|why| Error::Device(format!("{path}: {why}")))?;
+    let mut usable = BarInfo::default();
+    // SAFETY: `usable` is a valid writable `BarInfo` for this ioctl.
+    unsafe { available_dram(bar.as_raw_fd(), &mut usable) }
+        .map_err(|why| Error::Device(format!("npu{chip} asking for the usable window: {why}")))?;
+    let raw_size = usable.size;
+    let size = raw_size & !(PAGE_SIZE - 1);
+    if size == 0 {
+        return Err(Error::Device(format!(
+            "npu{chip} returned an invalid usable DRAM size ({raw_size})"
+        )));
+    }
+    let _ = DRAM_SIZE.set(size);
+    Ok(size)
 }
 
 /// The driver's IPC deadline for `chip`, when sysfs tells it.

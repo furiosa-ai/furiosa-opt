@@ -17,7 +17,7 @@ use furiosa_opt_rt as rt;
 
 /// NPU backend.
 ///
-/// Host storage uses packed CPU memory; an HBM tensor's bytes live on the device and its host
+/// Host storage uses packed CPU memory; a DRAM tensor's bytes live on the device and its host
 /// side holds none.
 #[derive(Debug, Clone, Copy)]
 pub struct Npu;
@@ -71,6 +71,18 @@ impl internal::Backend for Npu {
         let mut tensor = DmTensor::from_parts(Tensor::zeroed());
         tensor.own(buffer);
         Ok(tensor)
+    }
+
+    fn spm_local_load<D: Scalar + crate::scalar::RuntimeScalar>(storage: &Self::Storage<D>, index: usize) -> D {
+        storage.get(index)
+    }
+
+    fn spm_local_store<D: Scalar + crate::scalar::RuntimeScalar>(
+        storage: &mut Self::Storage<D>,
+        index: usize,
+        value: D,
+    ) {
+        storage.set(index, value);
     }
 
     fn zeroed<D: Scalar>(mapping: &Mapping) -> Self::Storage<D> {
@@ -173,6 +185,10 @@ impl internal::Backend for Npu {
 
     fn reshape<D: Scalar, Src: M, Dst: M>(src: &Self::Storage<D>) -> Self::Storage<D> {
         src.reshape::<Src, Dst>()
+    }
+
+    fn reinterpret<D: Scalar, D2: Scalar>(storage: &Self::Storage<D>) -> &Self::Storage<D2> {
+        storage.reinterpret()
     }
 
     fn transmute<D: MaterializableScalar, Src: M, Dst: M>(

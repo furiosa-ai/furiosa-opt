@@ -6,8 +6,6 @@ use crate::scalar::MaterializableScalar;
 /// Only i32 and f32 are supported.
 ///
 /// Sealed: i32 and f32 are the only VE scalars, so every impl round-trips its bits.
-/// `MaterializableScalar` is a supertrait so that the VE-generic whole-tensor ops stay callable
-/// under a bare `D: VeScalar` bound.
 pub trait VeScalar: MaterializableScalar + sealed::Sealed {
     /// The 32 bits the Vector Engine holds for `self`.
     fn to_raw_bits(self) -> u32;
@@ -18,6 +16,9 @@ pub trait VeScalar: MaterializableScalar + sealed::Sealed {
     /// Ordered comparison in the scalar's own order: signed for `i32`, IEEE for `f32`. Named to avoid
     /// shadowing `PartialOrd::lt` at concrete call sites.
     fn lt_scalar(self, other: Self) -> bool;
+
+    /// `|self| < |other|`, as the branch unit's absolute comparisons order them.
+    fn lt_abs(self, other: Self) -> bool;
 
     /// Rereads `self`'s 32 bits as `D2`, leaving them untouched: the functional model of
     /// [`vector_reinterpret`](crate::prelude::VectorTensor::vector_reinterpret). A reinterpret, not a
@@ -47,6 +48,10 @@ impl VeScalar for i32 {
     fn lt_scalar(self, other: Self) -> bool {
         self < other
     }
+
+    fn lt_abs(self, other: Self) -> bool {
+        self.unsigned_abs() < other.unsigned_abs()
+    }
 }
 
 impl VeScalar for f32 {
@@ -60,6 +65,10 @@ impl VeScalar for f32 {
 
     fn lt_scalar(self, other: Self) -> bool {
         self < other
+    }
+
+    fn lt_abs(self, other: Self) -> bool {
+        self.abs() < other.abs()
     }
 }
 

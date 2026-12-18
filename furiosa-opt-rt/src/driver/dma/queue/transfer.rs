@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::{DmaQueue, Route, State};
 use crate::Result;
-use crate::buffer::{Lease, Region};
+use crate::buffer::Lease;
 
 /// A slot held by one caller; dropping it before submission releases its access.
 pub(crate) struct Transfer<'a> {
@@ -14,14 +14,9 @@ pub(crate) struct Transfer<'a> {
 }
 
 impl Transfer<'_> {
-    /// Holds `view` for this transfer's commands.
-    pub(crate) fn access(&mut self, region: impl Into<Region>) -> Result<()> {
-        let mut slot = self.queue.slots[self.index].lock().unwrap();
-        slot.access.extend([region.into()])
-    }
-
+    /// Holds `access` until this slot completes or is released.
     pub(crate) fn hold(&mut self, access: Lease) {
-        self.queue.slots[self.index].lock().unwrap().access = access;
+        self.queue.slots[self.index].lock().unwrap().access = Some(access);
     }
 
     pub(crate) fn push(&mut self, route: Route) {
@@ -116,6 +111,7 @@ mod tests {
 
     use super::super::fixture::{push, tag};
     use super::*;
+    use crate::buffer::Region;
     use crate::driver::dma::{Transport, fake::Fake};
 
     /// Copies a mailbox had no room for still end, with an error, once a mailbox failure stopped
@@ -238,9 +234,7 @@ mod tests {
             .unwrap();
         let host = crate::test::pinned();
         let mut transfer = queue.acquire().await.unwrap();
-        transfer
-            .access((buffer.slice(..).unwrap(), crate::Access::Write))
-            .unwrap();
+        transfer.hold(Lease::acquire([(buffer.slice(..).unwrap(), crate::Access::Write)]).unwrap());
         transfer.push(crate::driver::dma::Route::Channel(crate::driver::dma::Command::new(
             0,
             crate::driver::dma::Direction::Write,
@@ -273,7 +267,9 @@ mod tests {
         let host = crate::test::pinned();
         let backing = host.slice(..).pinned.unwrap();
         let mut transfer = queue.acquire().await.unwrap();
-        transfer.access(Region::host(backing, 2, crate::Access::Write)).unwrap();
+        let mut lease = Lease::new(1);
+        lease.extend([Region::host(backing, 2, crate::Access::Write)]).unwrap();
+        transfer.hold(lease);
         for offset in 0..2 {
             transfer.push(crate::driver::dma::Route::Channel(crate::driver::dma::Command::new(
                 0,

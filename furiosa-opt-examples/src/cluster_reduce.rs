@@ -36,7 +36,7 @@ fn reduce_scatter_dm(
 ) -> DmTensor<i32, m![1], m![A], m![1 # 256], m![C, D]> {
     let local = full.asymmetric_cluster_slice::<m![B], m![C, D]>(&mut device.sub, &[0, 1]);
     let remote = full.asymmetric_cluster_slice::<m![B], m![C, D]>(&mut device.sub, &[1, 0]);
-    let remote = remote.cluster_swap().to_dm::<m![C, D]>(&mut device.tdma);
+    let remote = remote.view().cluster_swap().to_dm::<m![C, D]>(&mut device.tdma);
 
     let mut shard = DmTensor::new();
     add_pair(device, &remote, &local, &mut shard);
@@ -55,19 +55,22 @@ fn all_gather_dm<ShardDimension: M, OutputElement: M>(
 #[device(chip = 1)]
 pub fn reduce_scatter(
     device: &mut Device,
-    hbm: &HbmTensor<i32, m![1], m![A, B, C, D]>,
-) -> HbmTensor<i32, m![1], m![A, C, D]> {
-    let full: DmTensor<i32, m![1], m![A], m![1 # 256], m![B, C, D]> = hbm.to_dm(&mut device.tdma);
-    reduce_scatter_dm(device, &full).to_hbm(&mut device.tdma)
+    dram: &DramTensor<i32, m![1], m![A, B, C, D]>,
+) -> DramTensor<i32, m![1], m![A, C, D]> {
+    let full: DmTensor<i32, m![1], m![A], m![1 # 256], m![B, C, D]> = dram.to_dm(&mut device.tdma);
+    reduce_scatter_dm(device, &full).to_dram(&mut device.tdma)
 }
 // ANCHOR_END: reduce_scatter
 
 // ANCHOR: all_gather
 /// Both clusters receive every shard along `A`.
 #[device(chip = 1)]
-pub fn all_gather(device: &mut Device, hbm: &HbmTensor<i32, m![1], m![A, C, D]>) -> HbmTensor<i32, m![1], m![A, C, D]> {
-    let shard: DmTensor<i32, m![1], m![A], m![1 # 256], m![C, D]> = hbm.to_dm(&mut device.tdma);
-    all_gather_dm::<m![A], m![A, C, D]>(&mut device.tdma, &shard).to_hbm(&mut device.tdma)
+pub fn all_gather(
+    device: &mut Device,
+    dram: &DramTensor<i32, m![1], m![A, C, D]>,
+) -> DramTensor<i32, m![1], m![A, C, D]> {
+    let shard: DmTensor<i32, m![1], m![A], m![1 # 256], m![C, D]> = dram.to_dm(&mut device.tdma);
+    all_gather_dm::<m![A], m![A, C, D]>(&mut device.tdma, &shard).to_dram(&mut device.tdma)
 }
 // ANCHOR_END: all_gather
 
@@ -76,25 +79,58 @@ pub fn all_gather(device: &mut Device, hbm: &HbmTensor<i32, m![1], m![A, C, D]>)
 #[device(chip = 1)]
 pub fn all_gather_after_reduce_scatter(
     device: &mut Device,
-    hbm: &HbmTensor<i32, m![1], m![A, B, C, D]>,
-) -> HbmTensor<i32, m![1], m![B, C, D]> {
-    let full: DmTensor<i32, m![1], m![A], m![1 # 256], m![B, C, D]> = hbm.to_dm(&mut device.tdma);
+    dram: &DramTensor<i32, m![1], m![A, B, C, D]>,
+) -> DramTensor<i32, m![1], m![B, C, D]> {
+    let full: DmTensor<i32, m![1], m![A], m![1 # 256], m![B, C, D]> = dram.to_dm(&mut device.tdma);
     let shard = reduce_scatter_dm(device, &full);
     // Target cluster b owns coordinate b, so changing the axis name preserves wire order.
     let shard = unsafe { shard.reshape::<m![1], m![B], m![1 # 256], m![C, D]>() };
-    all_gather_dm::<m![B], m![B, C, D]>(&mut device.tdma, &shard).to_hbm(&mut device.tdma)
+    all_gather_dm::<m![B], m![B, C, D]>(&mut device.tdma, &shard).to_dram(&mut device.tdma)
 }
 // ANCHOR_END: all_gather_after_reduce_scatter
 
 // ANCHOR: all_reduce
 /// Adds the local and swapped cluster partials so both clusters receive the full reduction.
 #[device(chip = 1)]
-pub fn all_reduce(device: &mut Device, hbm: &HbmTensor<i32, m![1], m![A, C, D]>) -> HbmTensor<i32, m![1], m![A, C, D]> {
-    let partials: DmTensor<i32, m![1], m![A], m![1 # 256], m![C, D]> = hbm.to_dm(&mut device.tdma);
-    let remote = partials.cluster_swap().to_dm::<m![C, D]>(&mut device.tdma);
+pub fn all_reduce(
+    device: &mut Device,
+    dram: &DramTensor<i32, m![1], m![A, C, D]>,
+) -> DramTensor<i32, m![1], m![A, C, D]> {
+    let partials: DmTensor<i32, m![1], m![A], m![1 # 256], m![C, D]> = dram.to_dm(&mut device.tdma);
+    let remote = partials.view().cluster_swap().to_dm::<m![C, D]>(&mut device.tdma);
 
     let mut sum: DmTensor<i32, m![1], m![A], m![1 # 256], m![C, D]> = DmTensor::new();
     add_pair(device, &partials, &remote, &mut sum);
-    sum.to_hbm(&mut device.tdma)
+    sum.to_dram(&mut device.tdma)
 }
 // ANCHOR_END: all_reduce
+
+axes![X = 2];
+
+/// Swaps clusters from a tile at `X = 1`, an offset inside `Element`.
+#[device(chip = 1)]
+pub fn cluster_swap_element_tile(
+    device: &mut Device,
+    dram: &DramTensor<i32, m![1], m![A, B, X, C, D]>,
+) -> DramTensor<i32, m![1], m![A, B, C, D]> {
+    let full: DmTensor<i32, m![1], m![A], m![1 # 256], m![B, X, C, D]> = dram.to_dm(&mut device.tdma);
+    full.view()
+        .tile::<m![X], 1, m![B, X = 1 # 2, C, D]>(1u32)
+        .cluster_swap()
+        .to_dm::<m![B, X = 1 # 2, C, D]>(&mut device.tdma)
+        .to_dram(&mut device.tdma)
+}
+
+/// Selects one `B` per cluster from a tile at `X = 1`, an offset inside `Element`.
+#[device(chip = 1)]
+pub fn cluster_slice_element_tile(
+    device: &mut Device,
+    dram: &DramTensor<i32, m![1], m![A, B, X, C, D]>,
+) -> DramTensor<i32, m![1], m![A, C, D]> {
+    let full: DmTensor<i32, m![1], m![A], m![1 # 256], m![B, X, C, D]> = dram.to_dm(&mut device.tdma);
+    full.view()
+        .tile::<m![X], 1, m![B, X = 1 # 2, C, D]>(1u32)
+        .cluster_slice::<m![B], m![X = 1 # 2, C, D]>([1, 0])
+        .to_dm::<m![X = 1 # 2, C, D]>(&mut device.tdma)
+        .to_dram(&mut device.tdma)
+}

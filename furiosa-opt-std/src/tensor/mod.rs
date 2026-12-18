@@ -148,7 +148,7 @@ impl<D: Scalar, Mapping: M, B: Backend> Tensor<D, Mapping, B> {
     where
         D: Zero + MaterializableScalar,
     {
-        self.reduce::<Dst>(|a, b| a + b, D::zero(), false)
+        self.reduce::<Dst>(std::ops::Add::add, D::zero(), false)
     }
 
     /// Reduces the factors of `self`'s mapping that are absent in `Dst`. Axes that `Dst` adds beyond
@@ -191,7 +191,7 @@ impl<D: Scalar, Mapping: M, B: Backend> Tensor<D, Mapping, B> {
     where
         StandardUniform: rand::distr::Distribution<D>,
     {
-        Self::from_vec((0..Mapping::SIZE).map(|_| rng.random::<D>()))
+        Self::from_vec(rng.random_iter().take(Mapping::SIZE))
     }
 
     /// Performs contraction between two tensors: a generalized matmul that multiplies `lhs` and `rhs`
@@ -279,7 +279,7 @@ impl<D: Scalar, Mapping: M, B: Backend> Tensor<D, Mapping, B> {
     /// is checked (`Mapping::SIZE == Mapping2::SIZE`, asserted below).
     ///
     /// Kept a *runtime* `assert_eq!`, not a `const` block: every
-    /// `{Dm,Hbm}Tensor(View/ViewMut)::reshape` delegates its `Element`-inclusive combined mapping here
+    /// `{Dm,Dram}Tensor(View/ViewMut)::reshape` delegates its `Element`-inclusive combined mapping here
     /// (their own per-axis checks stop at `Chip`/`Cluster`/`Slice` -- see
     /// [`crate::constraints::assert_reshape_dimension_preserved`]'s TODO: some current examples reshape with
     /// a mismatched `Element`). A `const` block is evaluated at monomorphization regardless of whether
@@ -350,7 +350,7 @@ mod tests {
     /// Owned `Tensor::reshape` REBUILDS the storage under the new axes (`MathStorage::reshape` /
     /// `BufStorage::reshape`), so it supports an arbitrary wire-order-preserving RELABEL — even to
     /// fresh symbols a borrowed view could not resolve against its base `axes`. This is exactly the
-    /// mechanism `HbmTensor::reshape` delegates to. `m![A, B]` -> `m![C]` (flatten to a fresh symbol)
+    /// mechanism `DramTensor::reshape` delegates to. `m![A, B]` -> `m![C]` (flatten to a fresh symbol)
     /// -> `m![B, A]` (regroup); each step preserves wire order, so the flat buffer is unchanged.
     #[test]
     fn owned_reshape_relabels_to_fresh_symbols_preserving_wire_order() {

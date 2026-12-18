@@ -71,7 +71,7 @@ fn add_operand<Cluster: M, Slice: M>(
         .collect::<m![B / 8], m![B % 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_fxp(FxpBinaryOp::AddFxp, operand_vrf)
+        .vector_fxp(FxpBinaryOp::AddFxp, operand_vrf.view())
         .vector_final()
         .commit_trim::<m![B % 8]>()
         .commit()
@@ -81,9 +81,9 @@ fn add_operand<Cluster: M, Slice: M>(
 #[device(chip = 1)]
 pub fn vrf_slice_reshape(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![W, B]>,
-    operand: &HbmTensor<i32, Chip, m![B]>,
-) -> HbmTensor<i32, Chip, m![W, B]> {
+    input: &DramTensor<i32, Chip, m![W, B]>,
+    operand: &DramTensor<i32, Chip, m![B]>,
+) -> DramTensor<i32, Chip, m![W, B]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![B]>(&mut device.tdma);
     let operand_dm = operand.to_dm::<Cluster, Broadcast256, m![B]>(&mut device.tdma);
     let operand_vrf = broadcast_operand(device, &operand_dm);
@@ -91,7 +91,7 @@ pub fn vrf_slice_reshape(
     // Name the copy each slice already holds, so the operand feeds a `W`-partitioned stream.
     let operand_vrf: VrfTensor<i32, Chip, Cluster, Slice, m![B]> = unsafe { operand_vrf.reshape() };
 
-    add_operand(device, &input_dm, &operand_vrf).to_hbm(&mut device.tdma)
+    add_operand(device, &input_dm, &operand_vrf).to_dram(&mut device.tdma)
 }
 
 /// Adds a per-slice operand, regrouping the stream's own axis into a pair.
@@ -102,9 +102,9 @@ pub fn vrf_slice_reshape(
 #[device(chip = 1)]
 pub fn vrf_slice_regroup(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![W, B]>,
-    operand: &HbmTensor<i32, Chip, m![W, B]>,
-) -> HbmTensor<i32, Chip, m![W, B]> {
+    input: &DramTensor<i32, Chip, m![W, B]>,
+    operand: &DramTensor<i32, Chip, m![W, B]>,
+) -> DramTensor<i32, Chip, m![W, B]> {
     let input_dm = input.to_dm::<Cluster, SliceGrouped, m![B]>(&mut device.tdma);
     let operand_dm = operand.to_dm::<Cluster, Slice, m![B]>(&mut device.tdma);
     let operand_vrf = per_slice_operand(device, &operand_dm);
@@ -112,7 +112,7 @@ pub fn vrf_slice_regroup(
     // Same slices, grouped in pairs: the regroup keeps slice `w` holding row `w`.
     let operand_vrf: VrfTensor<i32, Chip, Cluster, SliceGrouped, m![B]> = unsafe { operand_vrf.reshape() };
 
-    add_operand(device, &input_dm, &operand_vrf).to_hbm(&mut device.tdma)
+    add_operand(device, &input_dm, &operand_vrf).to_dram(&mut device.tdma)
 }
 
 /// [`vrf_slice_reshape`] at the 64-slice topology, which is the one a default NPU config has.
@@ -122,16 +122,16 @@ pub fn vrf_slice_regroup(
 #[device(chip = 1, pe = 1)]
 pub fn vrf_slice_reshape_64(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![V, B]>,
-    operand: &HbmTensor<i32, Chip, m![B]>,
-) -> HbmTensor<i32, Chip, m![V, B]> {
+    input: &DramTensor<i32, Chip, m![V, B]>,
+    operand: &DramTensor<i32, Chip, m![B]>,
+) -> DramTensor<i32, Chip, m![V, B]> {
     let input_dm = input.to_dm::<Cluster1, Slice64, m![B]>(&mut device.tdma);
     let operand_dm = operand.to_dm::<Cluster1, Broadcast64, m![B]>(&mut device.tdma);
     let operand_vrf = broadcast_operand(device, &operand_dm);
 
     let operand_vrf: VrfTensor<i32, Chip, Cluster1, Slice64, m![B]> = unsafe { operand_vrf.reshape() };
 
-    add_operand(device, &input_dm, &operand_vrf).to_hbm(&mut device.tdma)
+    add_operand(device, &input_dm, &operand_vrf).to_dram(&mut device.tdma)
 }
 
 /// Adds a per-slice operand written under `X` / `Y`, renamed onto the stream's `W`.
@@ -142,9 +142,9 @@ pub fn vrf_slice_reshape_64(
 #[device(chip = 1)]
 pub fn vrf_slice_rename(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![W, B]>,
-    operand: &HbmTensor<i32, Chip, m![X, Y, B]>,
-) -> HbmTensor<i32, Chip, m![W, B]> {
+    input: &DramTensor<i32, Chip, m![W, B]>,
+    operand: &DramTensor<i32, Chip, m![X, Y, B]>,
+) -> DramTensor<i32, Chip, m![W, B]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![B]>(&mut device.tdma);
     let operand_dm = operand.to_dm::<Cluster, SliceRenamed, m![B]>(&mut device.tdma);
     let operand_vrf = per_slice_operand(device, &operand_dm);
@@ -152,24 +152,16 @@ pub fn vrf_slice_rename(
     // The same 256 slices under the stream's own axis: slice `x * 16 + y` keeps the row it holds.
     let operand_vrf: VrfTensor<i32, Chip, Cluster, Slice, m![B]> = unsafe { operand_vrf.reshape() };
 
-    add_operand(device, &input_dm, &operand_vrf).to_hbm(&mut device.tdma)
+    add_operand(device, &input_dm, &operand_vrf).to_dram(&mut device.tdma)
 }
 
-/// Divides every element by the scale its group of 16 shares.
-///
-/// The operand is COARSER than the stream: `m![N / 16]` steps once per 16 stream elements, so the
-/// four lanes of one `vector_narrow_split` access all land on the same operand cell and the indexer
-/// reads one address. Nothing is reshaped here, unlike the kernels above; the operand names the
-/// stream's partition already and it is the `Element` axis that differs.
-///
-/// One PE at the 64-slice topology, like [`vrf_slice_reshape_64`], so the EDF comparison runs in a
-/// default config.
+/// Divides by one scale per 16 elements using Way4 broadcast reads.
 #[device(chip = 1, pe = 1)]
-pub fn vrf_group_scale(
+pub fn way4_packet_broadcast(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![V, N]>,
-    scale: &HbmTensor<f32, Chip, m![V, N / 16]>,
-) -> HbmTensor<f32, Chip, m![V, N]> {
+    input: &DramTensor<f32, Chip, m![V, N]>,
+    scale: &DramTensor<f32, Chip, m![V, N / 16]>,
+) -> DramTensor<f32, Chip, m![V, N]> {
     let input_dm = input.to_dm::<Cluster1, Slice64, m![N]>(&mut device.tdma);
     let scale_dm = scale.to_dm::<Cluster1, Slice64, m![N / 16]>(&mut device.tdma);
 
@@ -188,10 +180,275 @@ pub fn vrf_group_scale(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![N / 4], m![N % 4]>()
-        .vector_fp_div(&scale_vrf)
+        .vector_fp_div(scale_vrf.view())
         .vector_widen_concat::<m![N / 8], m![N % 8]>()
         .vector_final()
         .commit_trim::<m![N % 8]>()
         .commit::<m![N]>()
-        .to_hbm(&mut device.tdma)
+        .to_dram(&mut device.tdma)
+}
+
+/// Divides by a separate scale for each element using Way4 consecutive reads.
+#[device(chip = 1, pe = 1)]
+pub fn way4_packet_consecutive(
+    device: &mut Device,
+    input: &DramTensor<f32, Chip, m![V, N]>,
+    scale: &DramTensor<f32, Chip, m![V, N]>,
+) -> DramTensor<f32, Chip, m![V, N]> {
+    let input_dm = input.to_dm::<Cluster1, Slice64, m![N]>(&mut device.tdma);
+    let scale_dm = scale.to_dm::<Cluster1, Slice64, m![N]>(&mut device.tdma);
+
+    let scale_vrf: VrfTensor<f32, Chip, Cluster1, Slice64, m![N]> = device
+        .sub
+        .begin(scale_dm.view())
+        .fetch::<m![N / 8], m![N % 8]>()
+        .collect::<m![N / 8], m![N % 8]>()
+        .to_vrf();
+
+    device
+        .main
+        .begin(input_dm.view())
+        .fetch::<m![N / 8], m![N % 8]>()
+        .collect::<m![N / 8], m![N % 8]>()
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_narrow_split::<m![N / 4], m![N % 4]>()
+        .vector_fp_div(scale_vrf.view())
+        .vector_widen_concat::<m![N / 8], m![N % 8]>()
+        .vector_final()
+        .commit_trim::<m![N % 8]>()
+        .commit::<m![N]>()
+        .to_dram(&mut device.tdma)
+}
+
+/// Adds one bias per eight-element packet using Way8 broadcast reads.
+#[device(chip = 1, pe = 1)]
+pub fn way8_packet_broadcast(
+    device: &mut Device,
+    input: &DramTensor<i32, Chip, m![V, N]>,
+    bias: &DramTensor<i32, Chip, m![V, N / 8]>,
+) -> DramTensor<i32, Chip, m![V, N]> {
+    let input_dm = input.to_dm::<Cluster1, Slice64, m![N]>(&mut device.tdma);
+    let bias_dm = bias.to_dm::<Cluster1, Slice64, m![N / 8]>(&mut device.tdma);
+
+    let bias_vrf: VrfTensor<i32, Chip, Cluster1, Slice64, m![N / 8]> = device
+        .sub
+        .begin(bias_dm.view())
+        .fetch::<m![N / 64], m![N / 8 % 8]>()
+        .collect::<m![N / 64], m![N / 8 % 8]>()
+        .to_vrf();
+
+    device
+        .main
+        .begin(input_dm.view())
+        .fetch::<m![N / 8], m![N % 8]>()
+        .collect::<m![N / 8], m![N % 8]>()
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_fxp(FxpBinaryOp::AddFxp, bias_vrf.view())
+        .vector_final()
+        .commit_trim::<m![N % 8]>()
+        .commit::<m![N]>()
+        .to_dram(&mut device.tdma)
+}
+
+/// Adds a separate bias to each element using Way8 consecutive reads.
+#[device(chip = 1, pe = 1)]
+pub fn way8_packet_consecutive(
+    device: &mut Device,
+    input: &DramTensor<i32, Chip, m![V, N]>,
+    bias: &DramTensor<i32, Chip, m![V, N]>,
+) -> DramTensor<i32, Chip, m![V, N]> {
+    let input_dm = input.to_dm::<Cluster1, Slice64, m![N]>(&mut device.tdma);
+    let bias_dm = bias.to_dm::<Cluster1, Slice64, m![N]>(&mut device.tdma);
+
+    let bias_vrf: VrfTensor<i32, Chip, Cluster1, Slice64, m![N]> = device
+        .sub
+        .begin(bias_dm.view())
+        .fetch::<m![N / 8], m![N % 8]>()
+        .collect::<m![N / 8], m![N % 8]>()
+        .to_vrf();
+
+    device
+        .main
+        .begin(input_dm.view())
+        .fetch::<m![N / 8], m![N % 8]>()
+        .collect::<m![N / 8], m![N % 8]>()
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_fxp(FxpBinaryOp::AddFxp, bias_vrf.view())
+        .vector_final()
+        .commit_trim::<m![N % 8]>()
+        .commit::<m![N]>()
+        .to_dram(&mut device.tdma)
+}
+
+/// Adds one bias per 16 elements, holding its VRF address across two Way8 packets.
+#[device(chip = 1, pe = 1)]
+pub fn way8_packet_broadcast_span(
+    device: &mut Device,
+    input: &DramTensor<i32, Chip, m![V, N]>,
+    bias: &DramTensor<i32, Chip, m![V, N / 16]>,
+) -> DramTensor<i32, Chip, m![V, N]> {
+    let input_dm = input.to_dm::<Cluster1, Slice64, m![N]>(&mut device.tdma);
+    let bias_dm = bias.to_dm::<Cluster1, Slice64, m![N / 16]>(&mut device.tdma);
+
+    let bias_vrf: VrfTensor<i32, Chip, Cluster1, Slice64, m![N / 16]> = device
+        .sub
+        .begin(bias_dm.view())
+        .fetch::<m![N / 128], m![N / 16 % 8]>()
+        .collect::<m![N / 128], m![N / 16 % 8]>()
+        .to_vrf();
+
+    device
+        .main
+        .begin(input_dm.view())
+        .fetch::<m![N / 8], m![N % 8]>()
+        .collect::<m![N / 8], m![N % 8]>()
+        .vector_init()
+        .vector_intra_slice_tag(TagMode::Zero)
+        .vector_fxp(FxpBinaryOp::AddFxp, bias_vrf.view())
+        .vector_final()
+        .commit_trim::<m![N % 8]>()
+        .commit::<m![N]>()
+        .to_dram(&mut device.tdma)
+}
+
+/// Multi-axis VRF packets with contiguous and broadcast reads in Way8 and Way4.
+pub mod multi_axis {
+    use furiosa_opt_std::prelude::*;
+
+    axes![S = 64, T = 16, A = 2, B = 2, C = 2];
+
+    type Chip = m![1];
+    type Cluster = m![1];
+    type Slice = m![S];
+
+    /// Adds per-element bias through a Way8 read of the `A, B, C` packet.
+    #[device(chip = 1, pe = 1)]
+    pub fn way8_axes_consecutive(
+        device: &mut Device,
+        input: &DramTensor<i32, Chip, m![S, T, A, B, C]>,
+        bias: &DramTensor<i32, Chip, m![S, T, A, B, C]>,
+    ) -> DramTensor<i32, Chip, m![S, T, A, B, C]> {
+        let input_dm = input.to_dm::<Cluster, Slice, m![T, A, B, C]>(&mut device.tdma);
+        let bias_dm = bias.to_dm::<Cluster, Slice, m![T, A, B, C]>(&mut device.tdma);
+
+        let bias_vrf: VrfTensor<i32, Chip, Cluster, Slice, m![T, A, B, C]> = device
+            .sub
+            .begin(bias_dm.view())
+            .fetch::<m![T], m![A, B, C]>()
+            .collect::<m![T], m![A, B, C]>()
+            .to_vrf();
+
+        device
+            .main
+            .begin(input_dm.view())
+            .fetch::<m![T], m![A, B, C]>()
+            .collect::<m![T], m![A, B, C]>()
+            .vector_init()
+            .vector_intra_slice_tag(TagMode::Zero)
+            .vector_fxp(FxpBinaryOp::AddFxp, bias_vrf.view())
+            .vector_final()
+            .commit_trim::<m![A, B, C]>()
+            .commit::<m![T, A, B, C]>()
+            .to_dram(&mut device.tdma)
+    }
+
+    /// Adds one broadcast bias per Way8 packet.
+    #[device(chip = 1, pe = 1)]
+    pub fn way8_axes_broadcast(
+        device: &mut Device,
+        input: &DramTensor<i32, Chip, m![S, T, A, B, C]>,
+        bias: &DramTensor<i32, Chip, m![S, T]>,
+    ) -> DramTensor<i32, Chip, m![S, T, A, B, C]> {
+        let input_dm = input.to_dm::<Cluster, Slice, m![T, A, B, C]>(&mut device.tdma);
+        let bias_dm = bias.to_dm::<Cluster, Slice, m![T]>(&mut device.tdma);
+
+        let bias_vrf: VrfTensor<i32, Chip, Cluster, Slice, m![T]> = device
+            .sub
+            .begin(bias_dm.view())
+            .fetch::<m![T / 8], m![T % 8]>()
+            .collect::<m![T / 8], m![T % 8]>()
+            .to_vrf();
+
+        device
+            .main
+            .begin(input_dm.view())
+            .fetch::<m![T], m![A, B, C]>()
+            .collect::<m![T], m![A, B, C]>()
+            .vector_init()
+            .vector_intra_slice_tag(TagMode::Zero)
+            .vector_fxp(FxpBinaryOp::AddFxp, bias_vrf.view())
+            .vector_final()
+            .commit_trim::<m![A, B, C]>()
+            .commit::<m![T, A, B, C]>()
+            .to_dram(&mut device.tdma)
+    }
+
+    /// Divides by per-element scales through Way4 reads of `B, C`, with `A` in time.
+    #[device(chip = 1, pe = 1)]
+    pub fn way4_axes_consecutive(
+        device: &mut Device,
+        input: &DramTensor<f32, Chip, m![S, T, A, B, C]>,
+        scale: &DramTensor<f32, Chip, m![S, T, A, B, C]>,
+    ) -> DramTensor<f32, Chip, m![S, T, A, B, C]> {
+        let input_dm = input.to_dm::<Cluster, Slice, m![T, A, B, C]>(&mut device.tdma);
+        let scale_dm = scale.to_dm::<Cluster, Slice, m![T, A, B, C]>(&mut device.tdma);
+
+        let scale_vrf: VrfTensor<f32, Chip, Cluster, Slice, m![T, A, B, C]> = device
+            .sub
+            .begin(scale_dm.view())
+            .fetch::<m![T], m![A, B, C]>()
+            .collect::<m![T], m![A, B, C]>()
+            .to_vrf();
+
+        device
+            .main
+            .begin(input_dm.view())
+            .fetch::<m![T], m![A, B, C]>()
+            .collect::<m![T], m![A, B, C]>()
+            .vector_init()
+            .vector_intra_slice_tag(TagMode::Zero)
+            .vector_narrow_split::<m![T, A], m![B, C]>()
+            .vector_fp_div(scale_vrf.view())
+            .vector_widen_concat::<m![T], m![A, B, C]>()
+            .vector_final()
+            .commit_trim::<m![A, B, C]>()
+            .commit::<m![T, A, B, C]>()
+            .to_dram(&mut device.tdma)
+    }
+
+    /// Divides by one broadcast scale per Way4 packet.
+    #[device(chip = 1, pe = 1)]
+    pub fn way4_axes_broadcast(
+        device: &mut Device,
+        input: &DramTensor<f32, Chip, m![S, T, A, B, C]>,
+        scale: &DramTensor<f32, Chip, m![S, T, A]>,
+    ) -> DramTensor<f32, Chip, m![S, T, A, B, C]> {
+        let input_dm = input.to_dm::<Cluster, Slice, m![T, A, B, C]>(&mut device.tdma);
+        let scale_dm = scale.to_dm::<Cluster, Slice, m![T, A]>(&mut device.tdma);
+
+        let scale_vrf: VrfTensor<f32, Chip, Cluster, Slice, m![T, A]> = device
+            .sub
+            .begin(scale_dm.view())
+            .fetch::<m![T / 4], m![T % 4, A]>()
+            .collect::<m![T / 4], m![T % 4, A]>()
+            .to_vrf();
+
+        device
+            .main
+            .begin(input_dm.view())
+            .fetch::<m![T], m![A, B, C]>()
+            .collect::<m![T], m![A, B, C]>()
+            .vector_init()
+            .vector_intra_slice_tag(TagMode::Zero)
+            .vector_narrow_split::<m![T, A], m![B, C]>()
+            .vector_fp_div(scale_vrf.view())
+            .vector_widen_concat::<m![T], m![A, B, C]>()
+            .vector_final()
+            .commit_trim::<m![A, B, C]>()
+            .commit::<m![T, A, B, C]>()
+            .to_dram(&mut device.tdma)
+    }
 }

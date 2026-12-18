@@ -40,6 +40,9 @@ pub(crate) struct Driver {
     pub(crate) topology: Topology,
     /// The device memory the open left free, which the device's allocator hands out.
     pub(crate) allocatable: Ranges,
+    /// The DRAM per chip the device's PEs own, firmware and descriptors included: the capacity
+    /// `furiosa-smi` shows.
+    pub(crate) share: usize,
     /// How long the host waits for a launch's answers: the kernel driver's IPC deadline.
     pub(crate) patience: Duration,
 }
@@ -129,6 +132,17 @@ impl Driver {
                     .register(fd, pdma.channels(rank, column, self.columns()))
             })
             .collect()
+    }
+
+    /// Shows `usage` on every cluster's page, unless a launch or transfer holds the clusters now.
+    /// Once [`Self::stop`] closed them, there is no page left to show it on.
+    pub(crate) fn report(&self, usage: &kernel::Usage) {
+        let Ok(mailboxes) = self.mailboxes.try_lock() else {
+            return;
+        };
+        for mailbox in mailboxes.iter() {
+            mailbox.cluster().report(usage);
+        }
     }
 
     /// Closes every cluster, which stops its task code.

@@ -48,10 +48,7 @@ use crate::engine::vector::op::{
 use crate::engine::vector::operand::{GroupOperand, GroupTernaryOperand, IntoGroupOperand, IntoGroupTernaryOperand};
 use crate::engine::vector::scalar::VeScalar;
 use crate::engine::vector::stage::markers as stage;
-use crate::engine::vector::stage::markers::{
-    CanTransitionTo, VeOrder,
-    Way::{self, Way4, Way8},
-};
+use crate::engine::vector::stage::markers::{CanTransitionTo, VeOrder, Way, Way4, Way8};
 use crate::engine::vector::stage::state::VeState;
 use crate::engine::vector::stash_slot::Fresh;
 use crate::engine::vector::tensor::verify::{verify_vector_narrow_split, verify_vector_widen_concat};
@@ -60,8 +57,8 @@ use crate::prelude::semantics::HasConversionOp;
 use crate::tensor::*;
 
 use super::vector_tensor::{
-    VeTensorData, VectorClipTensor, VectorFpTensor, VectorFxpTensor, VectorLogicTensor, apply_binary_op,
-    apply_ternary_op,
+    VeTensorData, VectorClipTensor, VectorFpDivTensor, VectorFpTensor, VectorFxpTensor, VectorLogicTensor,
+    apply_binary_op, apply_ternary_op,
 };
 
 // ============================================================================
@@ -69,7 +66,7 @@ use super::vector_tensor::{
 // ============================================================================
 
 /// Type alias for group tensor data with Group state.
-type GroupTensorData<S, D, Chip, Cluster, Slice, Time, Packet, const W: Way = { Way8 }> =
+type GroupTensorData<S, D, Chip, Cluster, Slice, Time, Packet, W = <S as stage::Stage>::OutputWay> =
     VeTensorData<S, D, Chip, Cluster, Slice, Time, Packet, Fresh, { VeOrder::IntraFirst }, stage::Group, W>;
 
 // ============================================================================
@@ -88,13 +85,13 @@ pub struct VectorTensorPair<
     'l,
     const T: Tu,
     D: VeScalar,
-    S: stage::Stage,
+    S: stage::Stage<OutputWay = W>,
     Chip: M,
     Cluster: M,
     Slice: M,
     SplitTime: M,
     Packet: M,
-    const W: Way = { Way8 },
+    W: Way = <S as stage::Stage>::OutputWay,
 > {
     pub(crate) device: &'l mut TuContext<{ T }>,
 
@@ -107,8 +104,8 @@ pub struct VectorTensorPair<
 // VectorTensorPair - Constructor (Tag stage)
 // ============================================================================
 
-impl<'l, const T: Tu, D: VeScalar, Chip: M, Cluster: M, Slice: M, Packet: M, SplitTime: M, const W: Way>
-    VectorTensorPair<'l, T, D, stage::Tag, Chip, Cluster, Slice, SplitTime, Packet, W>
+impl<'l, const T: Tu, D: VeScalar, Chip: M, Cluster: M, Slice: M, Packet: M, SplitTime: M>
+    VectorTensorPair<'l, T, D, stage::Tag, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Creates a new VectorTensorPair by tiling the input tensor along the interleaved group axis.
     /// Group 0 gets tile index 0, Group 1 gets tile index 1.
@@ -133,21 +130,18 @@ impl<'l, const T: Tu, D: VeScalar, Chip: M, Cluster: M, Slice: M, Packet: M, Spl
             (g0, g1)
         };
 
-        let g0_tag = g0_inner.map(|_| 0u8);
-        let g1_tag = g1_inner.map(|_| 0u8);
-
         VectorTensorPair {
             device,
             group0: VeTensorData {
                 inner: g0_inner,
-                tag: g0_tag,
+                tag: Tensor::zero(),
                 ve_state: VeState::new(),
                 _stage: PhantomData,
                 _filter_state: PhantomData,
             },
             group1: VeTensorData {
                 inner: g1_inner,
-                tag: g1_tag,
+                tag: Tensor::zero(),
                 ve_state: VeState::new(),
                 _stage: PhantomData,
                 _filter_state: PhantomData,
@@ -164,13 +158,13 @@ impl<
     'l,
     const T: Tu,
     D: VeScalar,
-    S: stage::Stage,
+    S: stage::Stage<OutputWay = W>,
     Chip: M,
     Cluster: M,
     Slice: M,
     SplitTime: M,
     Packet: M,
-    const W: Way,
+    W: Way,
 > VectorTensorPair<'l, T, D, S, Chip, Cluster, Slice, SplitTime, Packet, W>
 {
     /// Internal helper for applying binary operations to both groups.
@@ -180,11 +174,11 @@ impl<
         self,
         op: Op,
         mode: Option<BinaryArgMode>,
-        group0_operand: GroupOperand<D, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: GroupOperand<D, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group0_operand: GroupOperand<'l, D, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: GroupOperand<'l, D, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
     ) -> VectorTensorPair<'l, T, D, TargetStage, Chip, Cluster, Slice, SplitTime, Packet, W>
     where
-        TargetStage: stage::Stage,
+        TargetStage: stage::Stage<OutputWay = W>,
         Op: HasAlu + HasBinaryOp<D>,
     {
         let alu = op.alu();
@@ -219,7 +213,7 @@ impl<
         fn_group1: Option<F1>,
     ) -> VectorTensorPair<'l, T, D, TargetStage, Chip, Cluster, Slice, SplitTime, Packet, W>
     where
-        TargetStage: stage::Stage,
+        TargetStage: stage::Stage<OutputWay = W>,
         F0: FnOnce(
             Tensor<D, m![{ Chip }, { Cluster }, { Slice }, { SplitTime }, { Packet }]>,
         ) -> Tensor<D, m![{ Chip }, { Cluster }, { Slice }, { SplitTime }, { Packet }]>,
@@ -266,28 +260,22 @@ impl<
         op: Op,
     ) -> VectorTensorPair<'l, T, D2, TargetStage, Chip, Cluster, Slice, SplitTime, Packet, W>
     where
-        TargetStage: stage::Stage,
+        TargetStage: stage::Stage<OutputWay = W>,
         Op: HasConversionOp<D, D2>,
     {
         let op_fn = op.conversion_op_fn();
 
-        let fn_group0 =
-            |data: Tensor<D, m![{ Chip }, { Cluster }, { Slice }, { SplitTime }, { Packet }]>| data.map(&op_fn);
-
-        let fn_group1 =
-            |data: Tensor<D, m![{ Chip }, { Cluster }, { Slice }, { SplitTime }, { Packet }]>| data.map(&op_fn);
-
         VectorTensorPair {
             device: self.device,
             group0: VeTensorData {
-                inner: fn_group0(self.group0.inner),
+                inner: self.group0.inner.map(&op_fn),
                 tag: self.group0.tag,
                 ve_state: self.group0.ve_state,
                 _stage: PhantomData,
                 _filter_state: PhantomData,
             },
             group1: VeTensorData {
-                inner: fn_group1(self.group1.inner),
+                inner: self.group1.inner.map(&op_fn),
                 tag: self.group1.tag,
                 ve_state: self.group1.ve_state,
                 _stage: PhantomData,
@@ -301,7 +289,7 @@ impl<
 // VectorTensorPair - Internal helpers for f32-specific operations (unary, ternary)
 // ============================================================================
 
-impl<'l, const T: Tu, S: stage::Stage, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M, const W: Way>
+impl<'l, const T: Tu, S: stage::Stage<OutputWay = W>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M, W: Way>
     VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, W>
 {
     /// Internal helper for applying unary operations to both groups.
@@ -313,7 +301,7 @@ impl<'l, const T: Tu, S: stage::Stage, Chip: M, Cluster: M, Slice: M, SplitTime:
         group1_apply: bool,
     ) -> VectorTensorPair<'l, T, f32, TargetStage, Chip, Cluster, Slice, SplitTime, Packet, W>
     where
-        TargetStage: stage::Stage,
+        TargetStage: stage::Stage<OutputWay = W>,
         Op: HasAlu + HasUnaryOp<f32>,
     {
         let op_fn = op.unary_op_fn();
@@ -336,11 +324,11 @@ impl<'l, const T: Tu, S: stage::Stage, Chip: M, Cluster: M, Slice: M, SplitTime:
         self,
         op: Op,
         mode: Option<TernaryArgMode>,
-        group0_operand: GroupTernaryOperand<VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: GroupTernaryOperand<VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group0_operand: GroupTernaryOperand<'l, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: GroupTernaryOperand<'l, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
     ) -> VectorTensorPair<'l, T, f32, TargetStage, Chip, Cluster, Slice, SplitTime, Packet, W>
     where
-        TargetStage: stage::Stage,
+        TargetStage: stage::Stage<OutputWay = W>,
         Op: HasAlu + HasTernaryOp<f32>,
     {
         let alu = op.alu();
@@ -370,16 +358,8 @@ impl<'l, const T: Tu, S: stage::Stage, Chip: M, Cluster: M, Slice: M, SplitTime:
 // Stage order: Logic comes after Tag
 // ============================================================================
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Logic>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Logic>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Logic binary operation on both groups simultaneously. Requires `Way8` mode.
     ///
@@ -394,9 +374,9 @@ impl<
     pub fn vector_logic(
         self,
         op: LogicBinaryOpI32,
-        group0_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, i32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, i32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             None,
@@ -413,9 +393,9 @@ impl<
         self,
         op: LogicBinaryOpI32,
         mode: BinaryArgMode,
-        group0_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, i32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, i32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             Some(mode),
@@ -425,16 +405,8 @@ impl<
     }
 }
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Logic>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Logic>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Logic binary operation on both groups simultaneously. Requires `Way8` mode.
     ///
@@ -449,9 +421,9 @@ impl<
     pub fn vector_logic(
         self,
         op: LogicBinaryOpF32,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             None,
@@ -468,9 +440,9 @@ impl<
         self,
         op: LogicBinaryOpF32,
         mode: BinaryArgMode,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Logic, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             Some(mode),
@@ -485,16 +457,8 @@ impl<
 // Stage order: Fxp comes after Logic
 // ============================================================================
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Fxp>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Fxp>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Fixed-point binary operation on both groups simultaneously. Requires `Way8` mode.
     ///
@@ -516,9 +480,9 @@ impl<
     pub fn vector_fxp(
         self,
         op: FxpBinaryOp,
-        group0_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, i32, stage::Fxp, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, i32, stage::Fxp, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             None,
@@ -535,9 +499,9 @@ impl<
         self,
         op: FxpBinaryOp,
         mode: BinaryArgMode,
-        group0_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, i32, stage::Fxp, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, i32, stage::Fxp, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             Some(mode),
@@ -552,16 +516,8 @@ impl<
 // Stage order: FxpToFp comes after Fxp
 // ============================================================================
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::FxpToFp>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::FxpToFp>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Converts i32 to f32 for both groups simultaneously. Requires `Way8` mode.
     /// This is a common operation that must be applied to both groups.
@@ -569,7 +525,7 @@ impl<
     pub fn vector_fxp_to_fp(
         self,
         int_width: u32,
-    ) -> VectorTensorPair<'l, T, f32, stage::FxpToFp, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+    ) -> VectorTensorPair<'l, T, f32, stage::FxpToFp, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_conversion_op_to_both(FxpToFp::new(int_width))
     }
 }
@@ -583,13 +539,13 @@ impl<
     'l,
     const T: Tu,
     D: VeScalar,
-    S: stage::Stage + CanTransitionTo<stage::Narrow>,
+    S: CanTransitionTo<stage::Narrow>,
     Chip: M,
     Cluster: M,
     Slice: M,
     SplitTime: M,
     Packet: M,
-> VectorTensorPair<'l, T, D, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+> VectorTensorPair<'l, T, D, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Narrow layer (split) operation for both groups simultaneously. Requires `Way8` mode.
     ///
@@ -599,7 +555,7 @@ impl<
     #[primitive(VectorTensorPair::vector_narrow_split)]
     pub fn vector_narrow_split<SplitTime2: M, Packet2: M>(
         self,
-    ) -> VectorTensorPair<'l, T, D, stage::Narrow, Chip, Cluster, Slice, SplitTime2, Packet2, { Way4 }> {
+    ) -> VectorTensorPair<'l, T, D, stage::Narrow, Chip, Cluster, Slice, SplitTime2, Packet2, Way4> {
         verify_vector_narrow_split::<SplitTime, Packet, SplitTime2, Packet2>();
 
         let (g0_inner, g0_eid, g0_ve_state) = self.group0.into_parts();
@@ -634,7 +590,7 @@ impl<
 // `vector_narrow_trim` is the bypass (no-op) form of Split: it only reinterprets
 // the Way8 flit's front 4 lanes as Way4 without emitting any hardware
 // instruction. In combination with a later `vector_widen_pad` (which also
-// bypass-pads in LIR as `Concat(Bypass)`), the group execution-id tensor gets
+// bypass-pads in LIR as `Concat(Bypass)`), the group tag tensor gets
 // zero-padded on the back 4 lanes, so the final `filter: Group::One`
 // compacts *only* the 4 originally-valid lanes per packet — silently producing
 // a different shape than the VE pipeline's declared output.
@@ -652,16 +608,8 @@ impl<
 // Stage order: Fp comes after Narrow
 // ============================================================================
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Fp>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Fp>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, Way4>
 {
     /// Floating-point unary operation on both groups simultaneously.
     ///
@@ -675,7 +623,7 @@ impl<
         op: FpUnaryOp,
         group0_apply: bool,
         group1_apply: bool,
-    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }> {
+    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, Way4> {
         self.apply_unary_to_both(op, group0_apply, group1_apply)
     }
 
@@ -689,9 +637,9 @@ impl<
     pub fn vector_fp_binary(
         self,
         op: FpBinaryOp,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, Way4> {
         self.apply_binary_to_both(
             op,
             None,
@@ -708,9 +656,9 @@ impl<
         self,
         op: FpBinaryOp,
         mode: BinaryArgMode,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, Way4> {
         self.apply_binary_to_both(
             op,
             Some(mode),
@@ -734,9 +682,9 @@ impl<
     pub fn vector_fp_ternary(
         self,
         op: FpTernaryOp,
-        group0_operand: impl IntoGroupTernaryOperand<VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupTernaryOperand<VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }> {
+        group0_operand: impl IntoGroupTernaryOperand<'l, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupTernaryOperand<'l, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, Way4> {
         self.apply_ternary_to_both(
             op,
             None,
@@ -751,9 +699,9 @@ impl<
         self,
         op: FpTernaryOp,
         mode: TernaryArgMode,
-        group0_operand: impl IntoGroupTernaryOperand<VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupTernaryOperand<VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }> {
+        group0_operand: impl IntoGroupTernaryOperand<'l, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupTernaryOperand<'l, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Fp, Chip, Cluster, Slice, SplitTime, Packet, Way4> {
         self.apply_ternary_to_both(
             op,
             Some(mode),
@@ -768,16 +716,8 @@ impl<
 // Stage order: FpDiv comes after Fp (skipping Reduce)
 // ============================================================================
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::FpDiv>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::FpDiv>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, Way4>
 {
     /// Floating-point division on both groups simultaneously.
     ///
@@ -791,9 +731,9 @@ impl<
     #[primitive(VectorTensorPair::vector_fp_div)]
     pub fn vector_fp_div(
         self,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::FpDiv, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::FpDiv, Chip, Cluster, Slice, SplitTime, Packet, Way4> {
         self.apply_binary_to_both(
             FpDivBinaryOp::DivF,
             None,
@@ -809,9 +749,9 @@ impl<
     pub fn vector_fp_div_with_mode(
         self,
         mode: BinaryArgMode,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::FpDiv, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::FpDiv, Chip, Cluster, Slice, SplitTime, Packet, Way4> {
         self.apply_binary_to_both(
             FpDivBinaryOp::DivF,
             Some(mode),
@@ -830,13 +770,13 @@ impl<
     'l,
     const T: Tu,
     D: VeScalar,
-    S: stage::Stage + CanTransitionTo<stage::Widen>,
+    S: CanTransitionTo<stage::Widen>,
     Chip: M,
     Cluster: M,
     Slice: M,
     SplitTime: M,
     Packet: M,
-> VectorTensorPair<'l, T, D, S, Chip, Cluster, Slice, SplitTime, Packet, { Way4 }>
+> VectorTensorPair<'l, T, D, S, Chip, Cluster, Slice, SplitTime, Packet, Way4>
 {
     /// Widen layer (concat) operation for both groups simultaneously. Requires `Way4` mode.
     ///
@@ -846,7 +786,7 @@ impl<
     #[primitive(VectorTensorPair::vector_widen_concat)]
     pub fn vector_widen_concat<SplitTime2: M, Packet2: M>(
         self,
-    ) -> VectorTensorPair<'l, T, D, stage::Widen, Chip, Cluster, Slice, SplitTime2, Packet2, { Way8 }> {
+    ) -> VectorTensorPair<'l, T, D, stage::Widen, Chip, Cluster, Slice, SplitTime2, Packet2, Way8> {
         verify_vector_widen_concat::<SplitTime, Packet, SplitTime2, Packet2>();
 
         let (g0_inner, g0_eid, g0_ve_state) = self.group0.into_parts();
@@ -877,7 +817,7 @@ impl<
 
 // ============================================================================
 // vector_widen_pad is intentionally NOT available on `VectorTensorPair` — symmetric to the
-// `vector_narrow_trim` block above: its `Concat(Bypass)` LIR zero-pads exec-ids on the back 4
+// `vector_narrow_trim` block above: its `Concat(Bypass)` LIR zero-pads tags on the back 4
 // Way8 lanes, the same Way8-filter-vs-cache misalignment. Use the buffered `vector_widen_concat`,
 // or zip the pair first and call `vector_widen_pad` on the resulting single `VectorTensor`.
 // ============================================================================
@@ -887,16 +827,8 @@ impl<
 // Stage order: FpToFxp comes after Widen
 // ============================================================================
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::FpToFxp>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::FpToFxp>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Converts f32 to i32 for both groups simultaneously. Requires `Way8` mode.
     /// This is a common operation that must be applied to both groups.
@@ -904,7 +836,7 @@ impl<
     pub fn vector_fp_to_fxp(
         self,
         int_width: u32,
-    ) -> VectorTensorPair<'l, T, i32, stage::FpToFxp, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+    ) -> VectorTensorPair<'l, T, i32, stage::FpToFxp, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_conversion_op_to_both(FpToFxp::new(int_width))
     }
 }
@@ -914,16 +846,8 @@ impl<
 // Stage order: Clip comes after FpToFxp
 // ============================================================================
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Clip>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Clip>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Clip binary operation on both groups simultaneously. Requires `Way8` mode.
     ///
@@ -938,9 +862,9 @@ impl<
     pub fn vector_clip(
         self,
         op: ClipBinaryOpI32,
-        group0_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, i32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, i32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             None,
@@ -957,9 +881,9 @@ impl<
         self,
         op: ClipBinaryOpI32,
         mode: BinaryArgMode,
-        group0_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, i32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, i32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, i32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             Some(mode),
@@ -969,16 +893,8 @@ impl<
     }
 }
 
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Clip>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    SplitTime: M,
-    Packet: M,
-> VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Clip>, Chip: M, Cluster: M, Slice: M, SplitTime: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, SplitTime, Packet, Way8>
 {
     /// Clip binary operation on both groups simultaneously. Requires `Way8` mode.
     ///
@@ -993,9 +909,9 @@ impl<
     pub fn vector_clip(
         self,
         op: ClipBinaryOpF32,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             None,
@@ -1012,9 +928,9 @@ impl<
         self,
         op: ClipBinaryOpF32,
         mode: BinaryArgMode,
-        group0_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-        group1_operand: impl IntoGroupOperand<f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
-    ) -> VectorTensorPair<'l, T, f32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, { Way8 }> {
+        group0_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+        group1_operand: impl IntoGroupOperand<'l, f32, VeTensorShape<Chip, Cluster, Slice, SplitTime, Packet>>,
+    ) -> VectorTensorPair<'l, T, f32, stage::Clip, Chip, Cluster, Slice, SplitTime, Packet, Way8> {
         self.apply_binary_to_both(
             op,
             Some(mode),
@@ -1027,23 +943,16 @@ impl<
 // ============================================================================
 // VectorTensorPair - Combine operations (returns VectorTensor)
 // Each `vector_*_zip` merges both groups: result = op(group0, group1), placed in Group 1
-// positions and returned as a `VectorTensor` with `Zipped` state (filter/stash not available);
-// all require `Way8`. The `*_with_mode` variants take a `BinaryArgMode` where 0/1 select the two
-// grouped streams directly (0 = Group 0, 1 = Group 1).
-// Ordered by target stage: Logic → Fxp → Fp → Clip
+// positions and returned as a `VectorTensor` with `Zipped` state (filter/stash not available).
+// A zip runs in the width its stage does: the logic, fxp and clip zips in `Way8`, the fp and
+// divider zips in `Way4`. The `*_with_mode` variants take a `BinaryArgMode` where 0/1 select the
+// two grouped streams directly (0 = Group 0, 1 = Group 1).
+// Ordered by target stage: Logic → Fxp → Fp → FpDiv → Clip
 // ============================================================================
 
 // Logic combine (i32)
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Logic>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    Time: M,
-    Packet: M,
-> VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, Time, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Logic>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
+    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, Time, Packet, Way8>
 {
     /// Binary logic operation merging Group 0 and Group 1. Requires `Way8` mode.
     #[primitive(VectorTensorPair::vector_logic_zip)]
@@ -1062,12 +971,12 @@ impl<
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
         let result = self.group0.inner.zip_with(&self.group1.inner, op.binary_op_fn(None));
-        VectorLogicTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorLogicTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 
     /// Binary logic operation merging Group 0 and Group 1 with explicit mode. Requires `Way8` mode.
@@ -1088,7 +997,7 @@ impl<
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
@@ -1096,21 +1005,13 @@ impl<
             .group0
             .inner
             .zip_with(&self.group1.inner, op.binary_op_fn(Some(mode)));
-        VectorLogicTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorLogicTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 }
 
 // Logic combine (f32)
-impl<
-    'l,
-    const T: Tu,
-    S: stage::Stage + CanTransitionTo<stage::Logic>,
-    Chip: M,
-    Cluster: M,
-    Slice: M,
-    Time: M,
-    Packet: M,
-> VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, Time, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Logic>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, Time, Packet, Way8>
 {
     /// Binary logic operation merging Group 0 and Group 1. Requires `Way8` mode.
     #[primitive(VectorTensorPair::vector_logic_zip)]
@@ -1129,12 +1030,12 @@ impl<
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
         let result = self.group0.inner.zip_with(&self.group1.inner, op.binary_op_fn(None));
-        VectorLogicTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorLogicTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 
     /// Binary logic operation merging Group 0 and Group 1 with explicit mode. Requires `Way8` mode.
@@ -1155,7 +1056,7 @@ impl<
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
@@ -1163,13 +1064,13 @@ impl<
             .group0
             .inner
             .zip_with(&self.group1.inner, op.binary_op_fn(Some(mode)));
-        VectorLogicTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorLogicTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 }
 
 // Fxp combine
-impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fxp>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
-    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, Time, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Fxp>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
+    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, Time, Packet, Way8>
 {
     /// Binary fxp operation merging Group 0 and Group 1. Requires `Way8` mode.
     #[primitive(VectorTensorPair::vector_fxp_zip)]
@@ -1188,12 +1089,12 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fxp>, Chip: M, Cl
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
         let result = self.group0.inner.zip_with(&self.group1.inner, op.binary_op_fn(None));
-        VectorFxpTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorFxpTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 
     /// Binary fxp operation merging Group 0 and Group 1 with explicit mode. Requires `Way8` mode.
@@ -1214,7 +1115,7 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fxp>, Chip: M, Cl
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
@@ -1222,13 +1123,13 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fxp>, Chip: M, Cl
             .group0
             .inner
             .zip_with(&self.group1.inner, op.binary_op_fn(Some(mode)));
-        VectorFxpTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorFxpTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 }
 
 // Fp combine
-impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fp>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
-    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, Time, Packet, { Way4 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Fp>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, Time, Packet, Way4>
 {
     /// Binary fp operation merging Group 0 and Group 1.
     #[primitive(VectorTensorPair::vector_fp_zip)]
@@ -1247,12 +1148,12 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fp>, Chip: M, Clu
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way4 },
+        Way4,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
         let result = self.group0.inner.zip_with(&self.group1.inner, op.binary_op_fn(None));
-        VectorFpTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorFpTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 
     /// Binary fp operation merging Group 0 and Group 1 with explicit mode.
@@ -1273,7 +1174,7 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fp>, Chip: M, Clu
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way4 },
+        Way4,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
@@ -1281,13 +1182,73 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Fp>, Chip: M, Clu
             .group0
             .inner
             .zip_with(&self.group1.inner, op.binary_op_fn(Some(mode)));
-        VectorFpTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorFpTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
+    }
+}
+
+// FpDiv combine
+impl<'l, const T: Tu, S: CanTransitionTo<stage::FpDiv>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, Time, Packet, Way4>
+{
+    /// Floating-point division merging Group 0 and Group 1: `group0 / group1`.
+    #[primitive(VectorTensorPair::vector_fp_div_zip)]
+    pub fn vector_fp_div_zip(
+        mut self,
+    ) -> VectorFpDivTensor<
+        'l,
+        T,
+        f32,
+        Chip,
+        Cluster,
+        Slice,
+        Time,
+        Packet,
+        Fresh,
+        { VeOrder::IntraFirst },
+        stage::Zipped,
+        Way4,
+    > {
+        self.group0.ve_state.merge(self.group1.ve_state);
+        self.group0.ve_state.use_alu(FpDivBinaryOp::DivF.alu());
+        let result = self
+            .group0
+            .inner
+            .zip_with(&self.group1.inner, FpDivBinaryOp::DivF.binary_op_fn(None));
+        VectorFpDivTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
+    }
+
+    /// Floating-point division merging Group 0 and Group 1 with explicit mode.
+    #[primitive(VectorTensorPair::vector_fp_div_zip_with_mode)]
+    pub fn vector_fp_div_zip_with_mode(
+        mut self,
+        mode: BinaryArgMode,
+    ) -> VectorFpDivTensor<
+        'l,
+        T,
+        f32,
+        Chip,
+        Cluster,
+        Slice,
+        Time,
+        Packet,
+        Fresh,
+        { VeOrder::IntraFirst },
+        stage::Zipped,
+        Way4,
+    > {
+        self.group0.ve_state.merge(self.group1.ve_state);
+        self.group0.ve_state.use_alu(FpDivBinaryOp::DivF.alu());
+        let result = self
+            .group0
+            .inner
+            .zip_with(&self.group1.inner, FpDivBinaryOp::DivF.binary_op_fn(Some(mode)));
+        VectorFpDivTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 }
 
 // Clip combine (i32)
-impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
-    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, Time, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Clip>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
+    VectorTensorPair<'l, T, i32, S, Chip, Cluster, Slice, Time, Packet, Way8>
 {
     /// Binary clip operation merging Group 0 and Group 1. Requires `Way8` mode.
     #[primitive(VectorTensorPair::vector_clip_zip)]
@@ -1306,12 +1267,12 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, C
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
         let result = self.group0.inner.zip_with(&self.group1.inner, op.binary_op_fn(None));
-        VectorClipTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorClipTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 
     /// Binary clip operation merging Group 0 and Group 1 with explicit mode. Requires `Way8` mode.
@@ -1332,7 +1293,7 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, C
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
@@ -1340,13 +1301,13 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, C
             .group0
             .inner
             .zip_with(&self.group1.inner, op.binary_op_fn(Some(mode)));
-        VectorClipTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorClipTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 }
 
 // Clip combine (f32)
-impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
-    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, Time, Packet, { Way8 }>
+impl<'l, const T: Tu, S: CanTransitionTo<stage::Clip>, Chip: M, Cluster: M, Slice: M, Time: M, Packet: M>
+    VectorTensorPair<'l, T, f32, S, Chip, Cluster, Slice, Time, Packet, Way8>
 {
     /// Binary clip operation merging Group 0 and Group 1. Requires `Way8` mode.
     #[primitive(VectorTensorPair::vector_clip_zip)]
@@ -1365,12 +1326,12 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, C
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
         let result = self.group0.inner.zip_with(&self.group1.inner, op.binary_op_fn(None));
-        VectorClipTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorClipTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 
     /// Binary clip operation merging Group 0 and Group 1 with explicit mode. Requires `Way8` mode.
@@ -1391,7 +1352,7 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, C
         Fresh,
         { VeOrder::IntraFirst },
         stage::Zipped,
-        { Way8 },
+        Way8,
     > {
         self.group0.ve_state.merge(self.group1.ve_state);
         self.group0.ve_state.use_alu(op.alu());
@@ -1399,7 +1360,7 @@ impl<'l, const T: Tu, S: stage::Stage + CanTransitionTo<stage::Clip>, Chip: M, C
             .group0
             .inner
             .zip_with(&self.group1.inner, op.binary_op_fn(Some(mode)));
-        VectorClipTensor::from_parts(self.device, result, self.group1.tag, self.group0.ve_state)
+        VectorClipTensor::from_zip(self.device, result, self.group1.tag, self.group0.ve_state)
     }
 }
 
@@ -1411,13 +1372,13 @@ impl<
     'l,
     const T: Tu,
     D: VeScalar,
-    S: stage::Stage,
+    S: stage::Stage<OutputWay = W>,
     Chip: M,
     Cluster: M,
     Slice: M,
     SplitTime: M,
     Packet: M,
-    const W: Way,
+    W: Way,
 > VectorTensorPair<'l, T, D, S, Chip, Cluster, Slice, SplitTime, Packet, W>
 {
     /// Rereads both groups' bits as `D2`, since they are elements of one stream. Claims no ALU, so it

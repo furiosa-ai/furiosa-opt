@@ -35,6 +35,8 @@ impl<'de, Context> BorrowDecode<'de, Context> for Configure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigureOption {
     Identity(Identity),
+    /// Number of PEs fused behind this cluster's leader: 1, 2 or 4. Required with its first identity.
+    Fusion(u8),
     /// The finest `log::Level` the firmware reports, as `log::Level as u8` (0 off, 5 trace).
     LogLevel(u8),
     /// Kernel-reserved PCIe DMA registers, descriptor storage and channels the firmware drives.
@@ -43,7 +45,7 @@ pub enum ConfigureOption {
     LaunchTimeout(u32),
 }
 
-tagged! { ConfigureOption { Identity, LogLevel, Dma, LaunchTimeout } }
+tagged! { ConfigureOption { Identity, LogLevel, Dma, LaunchTimeout, Fusion } }
 
 /// The cluster's place in the device, which selects the task code it runs from an image.
 #[derive(Encode, Decode, Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +105,19 @@ mod tests {
         let mut frame = [0; MAX_SUBMISSION_WORDS];
         let len = frame::encode(&request, &mut frame).unwrap();
         assert_eq!(frame::decode::<Request<'_>>(&frame[..len]), Ok(request));
+    }
+
+    /// The actual fusion width travels beside the identity without changing the identity frame.
+    #[test]
+    fn unittest_carries_fusion_width() {
+        for count in [1, 2, 4] {
+            let request = Request::Configure(Configure {
+                options: vec![ConfigureOption::Identity(IDENTITY), ConfigureOption::Fusion(count)],
+            });
+            let mut frame = [0; MAX_SUBMISSION_WORDS];
+            let len = frame::encode(&request, &mut frame).unwrap();
+            assert_eq!(frame::decode::<Request<'_>>(&frame[..len]), Ok(request));
+        }
     }
 
     /// An option given twice is refused on both sides: a cluster has one identity.

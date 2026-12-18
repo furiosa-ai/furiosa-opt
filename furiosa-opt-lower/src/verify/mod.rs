@@ -29,32 +29,36 @@ mod gather;
 mod indirect;
 mod scatter;
 mod slice;
+mod spm;
 
 pub use engine::{
-    CastError, CastInput, CastKind, CollectError, CollectInput, CommitCastError, CommitCastInput, CommitCastKind,
+    CollectError, CollectInput, CommitCastError, CommitCastInput, CommitCastKind, CommitSliceError, CommitSliceInput,
     CommitTrimError, CommitTrimInput, ContractLaneError, ContractLaneInput, ContractPacketError, ContractPacketInput,
     ContractTimeError, ContractTimeInput, FetchContext, FetchDimensionsInput, FetchLiftDimension, FetchLiftError,
-    FetchLiftInput, FetchVolumeError, LaneMode, ReduceLabelInput, StreamAdapterError, StreamAdapterInput, ToTrfError,
-    ToTrfInput, ToVrfError, ToVrfInput, UnreadableCause, VectorError, VectorIntraSliceUnzipInput,
-    VectorNarrowSplitInput, VectorNarrowTrimInput, VectorWidenConcatInput, VectorWidenPadInput, VrfOperandError,
-    VrfOperandInput, config_cast, config_collect, config_commit_cast, config_commit_trim, config_contract_lane,
-    config_contract_packet, config_contract_time, config_fetch_dimensions, config_fetch_lift, config_fetch_volume,
-    config_reduce_label, config_stream_adapter, config_to_trf, config_to_vrf, config_vector_intra_slice_unzip,
-    config_vector_narrow_split, config_vector_narrow_trim, config_vector_widen_concat, config_vector_widen_pad,
-    config_vrf_operand,
+    FetchLiftInput, FetchVolumeError, FilterError, FilterInput, LaneMode, ReduceLabelInput, StreamAdapterError,
+    StreamAdapterInput, StreamPackets, ToTrfError, ToTrfInput, ToVrfError, ToVrfInput, UnreadableCause,
+    VectorCastError, VectorCastInput, VectorCastKind, VectorError, VectorIntraSliceUnzipInput, VectorNarrowSplitInput,
+    VectorNarrowTrimInput, VectorWidenConcatInput, VectorWidenPadInput, VrfOperandError, VrfStreamInput, VrfTagError,
+    commit_skipped_slices, config_collect, config_commit_cast, config_commit_slice, config_commit_trim,
+    config_contract_lane, config_contract_packet, config_contract_time, config_fetch_dimensions, config_fetch_lift,
+    config_fetch_volume, config_filter_by_bitmap, config_filter_by_tag, config_reduce_label, config_stream_adapter,
+    config_to_trf, config_to_vrf, config_vector_cast, config_vector_intra_slice_unzip, config_vector_narrow_split,
+    config_vector_narrow_trim, config_vector_widen_concat, config_vector_widen_pad, config_vrf_operand, config_vrf_tag,
+    verify_trf_allocation,
 };
 pub use gather::{
     GatherMappingError, GatherPayload, GatherValidationError, gather_payload, validate_gather_output,
     validate_gather_payload,
 };
 pub use indirect::{
-    DmPlacement, IndexChipError, IndexMapping, IndexPaddingError, SpmIndirectIndexError, SpmPlacement,
-    validate_index_chip, validate_spm_indirect_index,
+    DmPlacement, IndexChipError, IndexDomainError, IndexPaddingError, IndexPlacement, SpmIndexSourceError,
+    SpmPlacement, SpmPositionsPeError, validate_index_chip,
 };
 pub use scatter::{
     ScatterPayload, ScatterValidationError, scatter_payload, validate_scatter_payload, validate_scatter_updates,
 };
 pub use slice::*;
+pub use spm::{SpmScalarPeError, validate_spm_scalar_pe};
 
 /// Why an element count cannot be represented as an exact byte count.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

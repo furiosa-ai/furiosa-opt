@@ -15,6 +15,7 @@ pub mod registry;
 pub use buffer::{Access, Buffer, BufferSlice, BufferSliceMut, Lease};
 pub use device::{Clock, ClockReading, Device};
 pub use function::{Argument, Arguments, Each, Epilogue, Function, Launch, Supplied, Supply};
+pub use furiosa_opt_abi::image::Image;
 pub use pinned::{HostBufferSlice, HostBufferSliceMut, Pinned};
 pub use placement::{Placement, ToPlacements, Topology};
 
@@ -143,6 +144,9 @@ mod test {
     pub(crate) fn in_order(args: &mut crate::Supplied<'_, '_>, bound: &mut Arguments) -> crate::Result<()> {
         let mut index = 0;
         args(&mut |argument| {
+            if let crate::Argument::Hold(view, access) = argument {
+                return bound.hold(view, access);
+            }
             bound.bind(index, argument)?;
             index += 1;
             Ok(())
@@ -263,6 +267,7 @@ mod test {
             dma: queue,
             mailboxes,
             allocatable: crate::buffer::Ranges::new(0..DRAM, DRAM),
+            share: DRAM,
             patience: furiosa_opt_ipc::DRIVER_DEADLINE,
         }
     }

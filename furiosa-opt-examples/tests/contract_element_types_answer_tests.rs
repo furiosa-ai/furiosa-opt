@@ -36,10 +36,10 @@ async fn answer_i8_contract() -> eyre::Result<()> {
     let mut device = Device::new(i8_contract.topology())?;
     let input = HostTensor::<i8, m![A, K8]>::from_vec(input_vals);
     let trf = HostTensor::<i8, m![R, K8]>::from_vec(trf_vals);
-    let input_hbm = input.to_hbm::<Chip, m![A, K8]>(&mut device.pdma).await?;
-    let trf_hbm = trf.to_hbm::<Chip, m![R, K8]>(&mut device.pdma).await?;
+    let input_dram = input.to_dram::<Chip, m![A, K8]>(&mut device.pdma).await?;
+    let trf_dram = trf.to_dram::<Chip, m![R, K8]>(&mut device.pdma).await?;
 
-    let out = launch(i8_contract, (&mut device, &input_hbm, &trf_hbm)).await?;
+    let out = launch(i8_contract, (&mut device, &input_dram, &trf_dram)).await?;
 
     assert_eq!(
         expected,

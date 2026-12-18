@@ -13,9 +13,9 @@ type Cluster = m![B]; // Cluster dimension = 2
 #[device(chip = 1)]
 pub fn matmul_cluster_reduce(
     device: &mut Device,
-    lhs: &HbmTensor<i8, Chip, m![B, A]>,
-    rhs: &HbmTensor<i8, Chip, m![B, C]>,
-) -> HbmTensor<i8, Chip, m![A, C]> {
+    lhs: &DramTensor<i8, Chip, m![B, A]>,
+    rhs: &DramTensor<i8, Chip, m![B, C]>,
+) -> DramTensor<i8, Chip, m![A, C]> {
     // Keeping A contiguous lets DMA select each B matrix shard in 8-byte runs.
     let lhs = lhs.to_dm::<Cluster, m![A / 8], m![A % 8]>(&mut device.tdma);
 
@@ -54,17 +54,17 @@ pub fn matmul_cluster_reduce(
         .collect::<m![C / 8, C % 8], m![A % 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_fxp(FxpBinaryOp::MulInt, &rhs_vrf)
+        .vector_fxp(FxpBinaryOp::MulInt, rhs_vrf.view())
+        .vector_cast::<i8, m![A % 8 # 32]>()
         .vector_final()
-        .cast::<i8, m![A % 8 # 32]>()
         .commit_trim::<m![A % 8]>()
         .commit();
 
     // Now reduce over the Cluster dimension using ReduceScatter pattern
     let reduced = reduce_over_cluster(device, &mul_result);
 
-    // Write back to HBM
-    reduced.to_hbm(&mut device.tdma)
+    // Write back to DRAM
+    reduced.to_dram(&mut device.tdma)
 }
 
 /// Reduce over cluster axis using ReduceScatter pattern.
@@ -107,8 +107,8 @@ fn reduce_over_cluster(
         .vector_intra_slice_unzip::<I, m![C / 8 % 128, C % 8]>()
         .vector_clip_zip(ClipBinaryOpI32::AddFxp)
         // After vector_clip_zip, result is implicitly filtered to Group 1 only
+        .vector_cast::<i8, m![A % 8 # 32]>()
         .vector_final()
-        .cast::<i8, m![A % 8 # 32]>()
         .commit_trim::<m![A % 8]>()
         .commit_view(reduced.view_mut());
 

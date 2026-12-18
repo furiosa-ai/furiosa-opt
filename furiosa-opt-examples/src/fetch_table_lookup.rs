@@ -29,8 +29,8 @@ type Cluster = m![1 # 2];
 #[device(chip = 1)]
 pub fn fetch_table_lookup_decode_e2m1(
     device: &mut Device,
-    input: &HbmTensor<f4e2m1, m![1], m![A, B]>,
-) -> HbmTensor<f32, m![1], m![B, A]> {
+    input: &DramTensor<f4e2m1, m![1], m![A, B]>,
+) -> DramTensor<f32, m![1], m![B, A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]>(&mut device.tdma);
 
     let decoded: DmTensor<f32, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]> = device
@@ -43,7 +43,7 @@ pub fn fetch_table_lookup_decode_e2m1(
         .commit_trim::<m![B % 8]>()
         .commit();
 
-    decoded.to_hbm(&mut device.tdma)
+    decoded.to_dram(&mut device.tdma)
 }
 
 // The paired decode's `f8e5m2` output is 1 byte, so a 32-byte collect flit needs 32 of them; the
@@ -56,8 +56,8 @@ axes![Bp = 32];
 #[device(chip = 1)]
 pub fn fetch_table_lookup_decode_e2m1_to_f8e5m2(
     device: &mut Device,
-    input: &HbmTensor<f4e2m1, m![1], m![A, Bp]>,
-) -> HbmTensor<f8e5m2, m![1], m![Bp, A]> {
+    input: &DramTensor<f4e2m1, m![1], m![A, Bp]>,
+) -> DramTensor<f8e5m2, m![1], m![Bp, A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, Bp]>(&mut device.tdma);
 
     let decoded: DmTensor<f8e5m2, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, Bp]> = device
@@ -69,7 +69,28 @@ pub fn fetch_table_lookup_decode_e2m1_to_f8e5m2(
         .commit_trim::<m![Bp]>()
         .commit();
 
-    decoded.to_hbm(&mut device.tdma)
+    decoded.to_dram(&mut device.tdma)
+}
+
+/// The `bf16` value encoding of the paired decode, for a contraction against `bf16` activations.
+/// The 16 codes fill one 32-byte flit as `bf16`, and their packed 8 bytes meet the DMA tail minimum.
+#[device(chip = 1)]
+pub fn fetch_table_lookup_decode_e2m1_to_bf16(
+    device: &mut Device,
+    input: &DramTensor<f4e2m1, m![1], m![A, B]>,
+) -> DramTensor<bf16, m![1], m![B, A]> {
+    let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]>(&mut device.tdma);
+
+    let decoded: DmTensor<bf16, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, B]> = device
+        .main
+        .begin(input_dm.view())
+        .fetch::<m![A / 8 % 2], m![A % 8, B]>()
+        .fetch_table_lookup::<bf16>()
+        .collect::<m![A / 8 % 2, A % 8], m![B]>()
+        .commit_trim::<m![B]>()
+        .commit();
+
+    decoded.to_dram(&mut device.tdma)
 }
 
 // MXFP4's 32-element scale block is twice the NVFP4 16-element block, so the MXFP4 twin doubles
@@ -85,8 +106,8 @@ axes![AM = 8192];
 #[device(chip = 1)]
 pub fn fetch_table_lookup_decode_e2m1_mxfp4(
     device: &mut Device,
-    input: &HbmTensor<f4e2m1, m![1], m![AM, B]>,
-) -> HbmTensor<f32, m![1], m![B, AM]> {
+    input: &DramTensor<f4e2m1, m![1], m![AM, B]>,
+) -> DramTensor<f32, m![1], m![B, AM]> {
     let input_dm = input.to_dm::<Cluster, m![AM / 32], m![AM / 8 % 4, AM % 8, B]>(&mut device.tdma);
 
     let decoded: DmTensor<f32, Chip, Cluster, m![AM / 32], m![AM / 8 % 4, AM % 8, B]> = device
@@ -99,7 +120,7 @@ pub fn fetch_table_lookup_decode_e2m1_mxfp4(
         .commit_trim::<m![B % 8]>()
         .commit();
 
-    decoded.to_hbm(&mut device.tdma)
+    decoded.to_dram(&mut device.tdma)
 }
 
 // The commit packet must be exactly one flit (32 bytes). The `bf16` value is 2 bytes, so the decode
@@ -112,8 +133,8 @@ axes![Bf = 16];
 #[device(chip = 1)]
 pub fn fetch_table_lookup_decode_f8e5m2_to_bf16(
     device: &mut Device,
-    input: &HbmTensor<f8e5m2, m![1], m![A, Bf]>,
-) -> HbmTensor<bf16, m![1], m![Bf, A]> {
+    input: &DramTensor<f8e5m2, m![1], m![A, Bf]>,
+) -> DramTensor<bf16, m![1], m![Bf, A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, Bf]>(&mut device.tdma);
 
     let decoded: DmTensor<bf16, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, Bf]> = device
@@ -125,7 +146,7 @@ pub fn fetch_table_lookup_decode_f8e5m2_to_bf16(
         .commit_trim::<m![Bf]>()
         .commit();
 
-    decoded.to_hbm(&mut device.tdma)
+    decoded.to_dram(&mut device.tdma)
 }
 
 /// Decodes an `f8e4m3` stream to `bf16` through the **non-paired** 8-bit-key baked table
@@ -135,8 +156,8 @@ pub fn fetch_table_lookup_decode_f8e5m2_to_bf16(
 #[device(chip = 1)]
 pub fn fetch_table_lookup_decode_f8_to_bf16(
     device: &mut Device,
-    input: &HbmTensor<f8e4m3, m![1], m![A, Bf]>,
-) -> HbmTensor<bf16, m![1], m![Bf, A]> {
+    input: &DramTensor<f8e4m3, m![1], m![A, Bf]>,
+) -> DramTensor<bf16, m![1], m![Bf, A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 16], m![A / 8 % 2, A % 8, Bf]>(&mut device.tdma);
 
     let decoded: DmTensor<bf16, Chip, Cluster, m![A / 16], m![A / 8 % 2, A % 8, Bf]> = device
@@ -148,5 +169,5 @@ pub fn fetch_table_lookup_decode_f8_to_bf16(
         .commit_trim::<m![Bf]>()
         .commit();
 
-    decoded.to_hbm(&mut device.tdma)
+    decoded.to_dram(&mut device.tdma)
 }

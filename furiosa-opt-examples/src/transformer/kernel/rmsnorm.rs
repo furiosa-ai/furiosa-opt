@@ -9,7 +9,7 @@ type Cluster = m![1 # 2];
 pub(crate) fn forward<Cluster: M, Slice: M>(
     device: &mut Device,
     input: &DmTensor<bf16, Chip, Cluster, Slice, m![H]>,
-    rms_weight: &HbmTensor<bf16, Chip, m![H]>,
+    rms_weight: &DramTensor<bf16, Chip, m![H]>,
 ) -> DmTensor<bf16, Chip, Cluster, Slice, m![H]> {
     let ms: DmTensor<f32, Chip, Cluster, Slice, m![1 # 8]> = device
         .main
@@ -69,11 +69,11 @@ pub(crate) fn forward<Cluster: M, Slice: M>(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![H / 4], m![H % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &weight_vrf)
-        .vector_fp_div(&rms_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), weight_vrf.view())
+        .vector_fp_div(rms_vrf.view())
         .vector_widen_concat::<m![H / 8], m![H % 8]>()
+        .vector_cast::<bf16, m![H % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![H % 8 # 16]>()
         .commit_trim::<m![H % 8]>()
         .commit()
 }
@@ -81,7 +81,7 @@ pub(crate) fn forward<Cluster: M, Slice: M>(
 pub(crate) fn forward_q(
     device: &mut Device,
     input: &DmTensor<bf16, Chip, Cluster, SliceN32, m![G, D]>,
-    rms_weight: &HbmTensor<bf16, Chip, m![D]>,
+    rms_weight: &DramTensor<bf16, Chip, m![D]>,
 ) -> DmTensor<bf16, Chip, Cluster, SliceN32, m![G, D]> {
     let ms: DmTensor<f32, Chip, Cluster, SliceN32, m![G]> = device
         .main
@@ -142,11 +142,11 @@ pub(crate) fn forward_q(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![G, D / 4], m![D % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &weight_vrf)
-        .vector_fp_div(&rms_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), weight_vrf.view())
+        .vector_fp_div(rms_vrf.view())
         .vector_widen_concat::<m![G, D / 8], m![D % 8]>()
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit()
 }
@@ -154,7 +154,7 @@ pub(crate) fn forward_q(
 pub(crate) fn forward_k(
     device: &mut Device,
     input: &DmTensor<bf16, Chip, Cluster, SliceN32, m![D]>,
-    rms_weight: &HbmTensor<bf16, Chip, m![D]>,
+    rms_weight: &DramTensor<bf16, Chip, m![D]>,
 ) -> DmTensor<bf16, Chip, Cluster, SliceN32, m![D]> {
     let ms: DmTensor<f32, Chip, Cluster, SliceN32, m![1 # 8]> = device
         .main
@@ -214,11 +214,11 @@ pub(crate) fn forward_k(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![D / 4], m![D % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &weight_vrf)
-        .vector_fp_div(&rms_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), weight_vrf.view())
+        .vector_fp_div(rms_vrf.view())
         .vector_widen_concat::<m![D / 8], m![D % 8]>()
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit()
 }

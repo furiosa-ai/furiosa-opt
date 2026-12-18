@@ -24,9 +24,9 @@ type Lane = m![R];
 #[device(chip = 1)]
 pub fn i8_contract(
     device: &mut Device,
-    input: &HbmTensor<i8, Chip, m![A, K8]>,
-    input_trf: &HbmTensor<i8, Chip, m![R, K8]>,
-) -> HbmTensor<i32, Chip, m![A, R]> {
+    input: &DramTensor<i8, Chip, m![A, K8]>,
+    input_trf: &DramTensor<i8, Chip, m![R, K8]>,
+) -> DramTensor<i32, Chip, m![A, R]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![A, K8]>(&mut device.tdma);
     let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, K8]>(&mut device.tdma);
 
@@ -51,16 +51,16 @@ pub fn i8_contract(
         .commit_trim::<m![R]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `f8e4m3` contraction; passes through to the DPE unchanged, accumulates in f32.
 #[device(chip = 1)]
 pub fn f8e4m3_contract(
     device: &mut Device,
-    input: &HbmTensor<f8e4m3, Chip, m![A, K8]>,
-    input_trf: &HbmTensor<f8e4m3, Chip, m![R, K8]>,
-) -> HbmTensor<f32, Chip, m![A, R]> {
+    input: &DramTensor<f8e4m3, Chip, m![A, K8]>,
+    input_trf: &DramTensor<f8e4m3, Chip, m![R, K8]>,
+) -> DramTensor<f32, Chip, m![A, R]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![A, K8]>(&mut device.tdma);
     let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, K8]>(&mut device.tdma);
 
@@ -85,7 +85,7 @@ pub fn f8e4m3_contract(
         .commit_trim::<m![R]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// Zero-point-subtracted contraction: the activation is fetched as `i8` and
@@ -95,9 +95,9 @@ pub fn f8e4m3_contract(
 #[device(chip = 1)]
 pub fn zero_point_sub_contract(
     device: &mut Device,
-    input: &HbmTensor<i8, Chip, m![A, K8]>,
-    input_trf: &HbmTensor<i8, Chip, m![R, K8]>,
-) -> HbmTensor<i32, Chip, m![A, R]> {
+    input: &DramTensor<i8, Chip, m![A, K8]>,
+    input_trf: &DramTensor<i8, Chip, m![R, K8]>,
+) -> DramTensor<i32, Chip, m![A, R]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![A, K8]>(&mut device.tdma);
     let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, K8]>(&mut device.tdma);
 
@@ -122,7 +122,7 @@ pub fn zero_point_sub_contract(
         .commit_trim::<m![R]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `i4` activation x `i4` weight, promoted to `i5` x `i5` at the contraction engine.
@@ -130,9 +130,9 @@ pub fn zero_point_sub_contract(
 #[device(chip = 1)]
 pub fn i4_contract(
     device: &mut Device,
-    input: &HbmTensor<i4, Chip, m![A, K4]>,
-    input_trf: &HbmTensor<i4, Chip, m![R, K4]>,
-) -> HbmTensor<i32, Chip, m![A, R]> {
+    input: &DramTensor<i4, Chip, m![A, K4]>,
+    input_trf: &DramTensor<i4, Chip, m![R, K4]>,
+) -> DramTensor<i32, Chip, m![A, R]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![A, K4]>(&mut device.tdma);
     let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, K4]>(&mut device.tdma);
 
@@ -157,7 +157,7 @@ pub fn i4_contract(
         .commit_trim::<m![R]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `i4` contraction over a 128-element reduction, one full i4 mac width.
@@ -166,9 +166,9 @@ pub fn i4_contract(
 #[device(chip = 1)]
 pub fn i4_contract_wide(
     device: &mut Device,
-    input: &HbmTensor<i4, Chip, m![A, K4Wide]>,
-    input_trf: &HbmTensor<i4, Chip, m![R, K4Wide]>,
-) -> HbmTensor<i32, Chip, m![A, R]> {
+    input: &DramTensor<i4, Chip, m![A, K4Wide]>,
+    input_trf: &DramTensor<i4, Chip, m![R, K4Wide]>,
+) -> DramTensor<i32, Chip, m![A, R]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![A, K4Wide]>(&mut device.tdma);
     let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, K4Wide]>(&mut device.tdma);
 
@@ -193,16 +193,16 @@ pub fn i4_contract_wide(
         .commit_trim::<m![R]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `f8e5m2` contraction; passes through to the DPE unchanged, accumulates in f32.
 #[device(chip = 1)]
 pub fn f8e5m2_contract(
     device: &mut Device,
-    input: &HbmTensor<f8e5m2, Chip, m![A, K8]>,
-    input_trf: &HbmTensor<f8e5m2, Chip, m![R, K8]>,
-) -> HbmTensor<f32, Chip, m![A, R]> {
+    input: &DramTensor<f8e5m2, Chip, m![A, K8]>,
+    input_trf: &DramTensor<f8e5m2, Chip, m![R, K8]>,
+) -> DramTensor<f32, Chip, m![A, R]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![A, K8]>(&mut device.tdma);
     let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, K8]>(&mut device.tdma);
 
@@ -227,7 +227,7 @@ pub fn f8e5m2_contract(
         .commit_trim::<m![R]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }
 
 /// `bf16` contraction; passes through to the DPE unchanged, accumulates in f32.
@@ -235,9 +235,9 @@ pub fn f8e5m2_contract(
 #[device(chip = 1)]
 pub fn bf16_contract(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A, K16]>,
-    input_trf: &HbmTensor<bf16, Chip, m![R, K16]>,
-) -> HbmTensor<f32, Chip, m![A, R]> {
+    input: &DramTensor<bf16, Chip, m![A, K16]>,
+    input_trf: &DramTensor<bf16, Chip, m![R, K16]>,
+) -> DramTensor<f32, Chip, m![A, R]> {
     let input_dm = input.to_dm::<Cluster, Slice, m![A, K16]>(&mut device.tdma);
     let trf_dm = input_trf.to_dm::<Cluster, Slice, m![R, K16]>(&mut device.tdma);
 
@@ -262,5 +262,5 @@ pub fn bf16_contract(
         .commit_trim::<m![R]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }

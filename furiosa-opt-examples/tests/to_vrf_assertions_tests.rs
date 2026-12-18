@@ -10,7 +10,7 @@ async fn test_to_vrf_fills_file() -> eyre::Result<()> {
     let mut device = Device::new(to_vrf_fills_file.topology())?;
 
     let input = HostTensor::<i32, m![A]>::from_vec((0..<m![A]>::SIZE).map(|x| x as i32).collect::<Vec<_>>())
-        .to_hbm::<Chip, m![A]>(&mut device.pdma)
+        .to_dram::<Chip, m![A]>(&mut device.pdma)
         .await?;
 
     launch(to_vrf_fills_file, (&mut device, &input)).await?;

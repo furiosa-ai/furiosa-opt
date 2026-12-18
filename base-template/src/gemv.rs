@@ -9,9 +9,9 @@ async fn main() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let matrix = HostTensor::<bf16, m![I, J]>::rand(&mut rng);
     let vector = HostTensor::<bf16, m![J]>::rand(&mut rng);
-    let matrix_hbm = matrix.to_hbm(&mut device.pdma).await?;
-    let vector_hbm = vector.to_hbm(&mut device.pdma).await?;
-    let _out_hbm = launch(gemv_kernel, (&mut device, &matrix_hbm, &vector_hbm)).await?;
+    let matrix_dram = matrix.to_dram(&mut device.pdma).await?;
+    let vector_dram = vector.to_dram(&mut device.pdma).await?;
+    let _out_dram = launch(gemv_kernel, (&mut device, &matrix_dram, &vector_dram)).await?;
     println!("GEMV: kernel ran");
 
     Ok(())
@@ -29,8 +29,8 @@ mod tests {
         let matrix = HostTensor::<bf16, m![I, J]>::rand(&mut rng);
         let vector = HostTensor::<bf16, m![J]>::rand(&mut rng);
 
-        let matrix_hbm = matrix.to_hbm(&mut device.pdma).await?;
-        let vector_hbm = vector.to_hbm(&mut device.pdma).await?;
+        let matrix_dram = matrix.to_dram(&mut device.pdma).await?;
+        let vector_dram = vector.to_dram(&mut device.pdma).await?;
 
         // Reference: y[i] = sum_j matrix[i, j] * vector[j] in f32, rounded to bf16.
         let mat_buf: Vec<bf16> = matrix.into_vec();
@@ -47,9 +47,9 @@ mod tests {
             })
             .collect();
 
-        let out_hbm = launch(gemv_kernel, (&mut device, &matrix_hbm, &vector_hbm)).await?;
+        let out_dram = launch(gemv_kernel, (&mut device, &matrix_dram, &vector_dram)).await?;
 
-        let actual: Vec<bf16> = out_hbm.to_host::<m![I]>(&mut device.pdma).await?.into_vec();
+        let actual: Vec<bf16> = out_dram.to_host::<m![I]>(&mut device.pdma).await?.into_vec();
         for (i, (&e, &a)) in expected.iter().zip(&actual).enumerate() {
             let diff = (f32::from(a) - f32::from(e)).abs();
             let tol = (0.02 * f32::from(e).abs()).max(0.5);

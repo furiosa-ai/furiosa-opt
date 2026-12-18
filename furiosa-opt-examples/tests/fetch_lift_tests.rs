@@ -44,7 +44,7 @@ macro_rules! visa_answer_tests {
                 let input = HostTensor::<_, $in>::from_vec(
                     (0..<$in>::SIZE).map($ramp).collect::<Vec<_>>(),
                 )
-                .to_hbm::<$chip, $in>(&mut device.pdma)
+                .to_dram::<$chip, $in>(&mut device.pdma)
                 .await?;
 
                 let output = launch(kernels::$kernel, (&mut device, &input)).await?;
@@ -144,14 +144,14 @@ macro_rules! vrf_answer_tests {
                 let input = HostTensor::<i32, m![A, H, Word]>::from_vec(
                     (0..<m![A, H, Word]>::SIZE).map(word).collect::<Vec<_>>(),
                 )
-                .to_hbm::<m![1], m![A, H, Word]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, H, Word]>(&mut device.pdma)
                 .await?;
                 let addend = HostTensor::<i32, m![A, H, Word]>::from_vec(
                     (0..<m![A, H, Word]>::SIZE)
                         .map(|i| (i % 97) as i32)
                         .collect::<Vec<_>>(),
                 )
-                .to_hbm::<m![1], m![A, H, Word]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, H, Word]>(&mut device.pdma)
                 .await?;
 
                 let output = launch(kernels::$kernel, (&mut device, &input, &addend)).await?;
@@ -280,10 +280,10 @@ mod zero_point {
             .map(|i| (i % 7) as i8 - 3)
             .collect::<Vec<_>>();
         let input = HostTensor::<i8, m![P128, Zp, Act, Dot]>::from_vec(input_values.clone())
-            .to_hbm::<m![1], m![P128, Zp, Act, Dot]>(&mut device.pdma)
+            .to_dram::<m![1], m![P128, Zp, Act, Dot]>(&mut device.pdma)
             .await?;
         let weight = HostTensor::<i8, m![P128, Zp, Out, Dot]>::from_vec(weight_values.clone())
-            .to_hbm::<m![1], m![P128, Zp, Out, Dot]>(&mut device.pdma)
+            .to_dram::<m![1], m![P128, Zp, Out, Dot]>(&mut device.pdma)
             .await?;
 
         let output = launch(lift_zero_point_sub_contract, (&mut device, &input, &weight)).await?;
@@ -327,10 +327,10 @@ mod trf {
             .map(|i| (i % 7) as i8 - 3)
             .collect::<Vec<_>>();
         let act = HostTensor::<i8, m![Row, Grp, Act, Dot]>::from_vec(act_values.clone())
-            .to_hbm::<m![1], m![Row, Grp, Act, Dot]>(&mut device.pdma)
+            .to_dram::<m![1], m![Row, Grp, Act, Dot]>(&mut device.pdma)
             .await?;
         let weight = HostTensor::<i8, m![Row, Grp, Col, Dot]>::from_vec(weight_values.clone())
-            .to_hbm::<m![1], m![Row, Grp, Col, Dot]>(&mut device.pdma)
+            .to_dram::<m![1], m![Row, Grp, Col, Dot]>(&mut device.pdma)
             .await?;
 
         let output = launch(lift_to_trf_contract, (&mut device, &act, &weight)).await?;
@@ -363,7 +363,7 @@ mod trf {
 async fn reshaped_without_broadcast_uses_the_cpu_broadcast_origin() -> eyre::Result<()> {
     let mut device = Device::new(kernels::reshape::fetch_slice_lift_reshaped_without_broadcast.topology())?;
     let input = HostTensor::<bf16, m![A, G, H, V]>::from_vec(ramp(<m![A, G, H, V]>::SIZE))
-        .to_hbm::<m![1], m![A, G, H, V]>(&mut device.pdma)
+        .to_dram::<m![1], m![A, G, H, V]>(&mut device.pdma)
         .await?;
 
     let output = launch(

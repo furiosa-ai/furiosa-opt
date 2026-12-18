@@ -3,22 +3,17 @@
 //! A lease holds host or device regions through completion; admission order bounds conflicting waits.
 
 use std::cell::{Cell, UnsafeCell};
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::ptr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 
 use super::{Access, Allocation, BufferSlice};
-use crate::memory::Kind;
 use crate::pinned::{DmaBuf, Registration};
 use crate::{Error, Result};
 
 /// Accesses held until dropped: reads exclude overlapping writes, writes every overlapping access.
-pub struct Lease {
-    records: Box<[Record]>,
-    len: usize,
-    owner: Owner,
-}
+pub struct Lease(Records<Box<[Record]>>);
 
 impl Lease {
     /// Holds `regions` with each one's access; [`Error::Busy`] when two of them or another lease
@@ -30,67 +25,60 @@ impl Lease {
         Ok(lease)
     }
 
+    /// Holds `regions` in a fixed-capacity stack lease for the duration of `body`, without heap
+    /// allocation. Returns [`Error::Busy`] on conflict, [`Error::Capacity`] if coalesced regions
+    /// exceed `N`, or [`Error::Poisoned`] if any allocation is poisoned; all acquired records are
+    /// released before returning or unwinding.
+    pub(crate) fn scope<const N: usize, R>(
+        regions: impl IntoIterator<Item = Region>,
+        body: impl FnOnce() -> R,
+    ) -> Result<R> {
+        let slots = [const { Record::empty() }; N];
+        let mut held = Records::borrowed(&slots[..]);
+        held.extend(regions)?;
+        Ok(body())
+    }
+
     pub(crate) fn new(capacity: usize) -> Self {
-        Self {
-            records: (0..capacity)
-                .map(|_| Record {
-                    region: UnsafeCell::new(None),
-                    prev: Cell::new(ptr::null()),
-                    next: Cell::new(ptr::null()),
-                })
-                .collect(),
-            len: 0,
-            owner: Owner::Unordered,
-        }
+        Self(Records::boxed(capacity))
     }
 
     /// Makes `owner` the owner of the regions this batch acquires next.
     pub(crate) fn set_owner(&mut self, owner: Owner) {
-        self.owner = owner;
+        self.0.owner = owner;
     }
 
     /// Adds regions to this batch; a conflict releases only the regions this call added, since
     /// the earlier ones guard work already queued.
     pub(crate) fn extend<T: Into<Region>>(&mut self, regions: impl IntoIterator<Item = T>) -> Result<()> {
-        if let Owner::Ordered(_) = self.owner {
-            assert_eq!(self.len, 0, "an ordered owner admits one complete batch");
-        }
-        let mark = self.len;
-        coalesce(regions.into_iter().map(Into::into))
-            .try_for_each(|request| self.hold(request, false))
-            .inspect_err(|_| self.truncate(mark))?;
-        self.seal();
-        Ok(())
+        self.0.extend(regions)
     }
 
     /// A failed operation can leave its allocation unsafe even after its records are released.
     pub(crate) fn poison(&self) {
-        (self.regions())
+        (self.0.regions())
             .filter(|region| region.access == Access::Write)
             .for_each(Region::poison);
     }
 
     pub(crate) fn clear(&mut self) {
-        self.truncate(0);
+        self.0.truncate(0);
     }
 
     pub(crate) fn capacity(&self) -> usize {
-        self.records.len()
+        self.0.records.len()
     }
 
     /// Adds `regions` of queued work without refusing conflicts: [`Self::ready`] waits for them.
     /// `admission` keeps every region of one batch ahead of every later batch's, in every
     /// allocation, so two batches never wait for each other.
     pub(crate) fn enqueue(&mut self, _admission: &Admission, regions: impl IntoIterator<Item = Region>) -> Result<()> {
-        let mark = self.len;
-        coalesce(regions)
-            .try_for_each(|region| self.hold(region, true))
-            .inspect_err(|_| self.truncate(mark))
+        self.0.enqueue(regions)
     }
 
     pub(crate) fn ready(&self) -> impl Future<Output = Result<()>> + Send + '_ {
         std::future::poll_fn(|context| {
-            for region in self.regions() {
+            for region in self.0.regions() {
                 let mut active = region
                     .allocation
                     .active()
@@ -102,7 +90,7 @@ impl Lease {
                 if active.regions().any(|other| {
                     other.sequence < region.sequence
                         && other.conflicts(&region.bytes, region.chips, region.access)
-                        && !self.regions().any(|own| ptr::eq(own, other))
+                        && !self.0.regions().any(|own| ptr::eq(own, other))
                 }) {
                     active.waiters.register(context.waker());
                     return Poll::Pending;
@@ -111,11 +99,61 @@ impl Lease {
             Poll::Ready(Ok(()))
         })
     }
+}
+
+/// Fixed-address [`Record`] storage whose linked prefix `records[..len]` stays registered in each
+/// region's [`Active`] list until truncated or dropped. Only constructed from a boxed slice (for
+/// [`Lease`]) or a stack slice borrowed inside [`Lease::scope`].
+struct Records<S: Deref<Target = [Record]>> {
+    records: S,
+    len: usize,
+    owner: Owner,
+}
+
+impl Records<Box<[Record]>> {
+    fn boxed(capacity: usize) -> Self {
+        Self {
+            records: (0..capacity).map(|_| Record::empty()).collect(),
+            len: 0,
+            owner: Owner::Unordered,
+        }
+    }
+}
+
+impl<'a> Records<&'a [Record]> {
+    fn borrowed(records: &'a [Record]) -> Self {
+        Self {
+            records,
+            len: 0,
+            owner: Owner::Unordered,
+        }
+    }
+}
+
+impl<S: Deref<Target = [Record]>> Records<S> {
+    fn extend<T: Into<Region>>(&mut self, regions: impl IntoIterator<Item = T>) -> Result<()> {
+        if let Owner::Ordered(_) = self.owner {
+            assert_eq!(self.len, 0, "an ordered owner admits one complete batch");
+        }
+        let mark = self.len;
+        coalesce(regions.into_iter().map(Into::into))
+            .try_for_each(|request| self.hold(request, false))
+            .inspect_err(|_| self.truncate(mark))?;
+        self.seal();
+        Ok(())
+    }
+
+    fn enqueue(&mut self, regions: impl IntoIterator<Item = Region>) -> Result<()> {
+        let mark = self.len;
+        coalesce(regions)
+            .try_for_each(|region| self.hold(region, true))
+            .inspect_err(|_| self.truncate(mark))
+    }
 
     /// The regions this batch holds.
     fn regions(&self) -> impl Iterator<Item = &Region> {
         self.records[..self.len].iter().map(|record| {
-            // SAFETY: shared Lease methods preserve region; other owners may change only its links.
+            // SAFETY: shared Records methods preserve region; other owners may change only its links.
             unsafe { &*record.region.get() }.as_ref().expect("owned access")
         })
     }
@@ -136,7 +174,7 @@ impl Lease {
         }
         let record = self.records.get(self.len).ok_or(Error::Capacity)?;
         if !queued {
-            active.admits(&request, self.owner.on(&request.allocation))?;
+            active.admits(&request, self.owner)?;
         }
         let sequence = active.admitted;
         active.insert(
@@ -162,24 +200,21 @@ impl Lease {
             return;
         }
         for record in &self.records[..self.len] {
-            // SAFETY: this Lease owns the region; its allocation mutex excludes list readers.
+            // SAFETY: this Records owns the region; its allocation mutex excludes list readers.
             let region = unsafe { &*record.region.get() }.as_ref().expect("owned access");
             let mut active = region
                 .allocation
                 .active()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let owner = self.owner.on(&region.allocation);
-            region.owner.set(owner);
-            if let Owner::Ordered(_) = owner {
-                active.unordered -= 1;
-            }
+            region.owner.set(self.owner);
+            active.unordered -= 1;
         }
     }
 
     fn truncate(&mut self, len: usize) {
         for record in self.records[len..self.len].iter().rev() {
-            // SAFETY: Lease owns this region until unlink; no shared Lease method can run concurrently.
+            // SAFETY: Records owns this region until unlink; no shared method can run concurrently.
             let region = unsafe { &*record.region.get() }.as_ref().expect("owned access");
             let waiters = {
                 let mut active = region
@@ -215,9 +250,9 @@ impl Lease {
     }
 }
 
-impl Drop for Lease {
+impl<S: Deref<Target = [Record]>> Drop for Records<S> {
     fn drop(&mut self) {
-        self.clear();
+        self.truncate(0);
     }
 }
 
@@ -309,19 +344,6 @@ pub(crate) enum Owner {
     Unordered,
 }
 
-impl Owner {
-    fn on(self, allocation: &Memory) -> Self {
-        match allocation {
-            Memory::Device(allocation)
-                if allocation.kind == Kind::DramShared && allocation.allocator.topology().chips > 1 =>
-            {
-                Self::Unordered
-            }
-            Memory::Device(_) | Memory::Host(_, _) => self,
-        }
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Active {
     head: *const Record,
@@ -411,9 +433,21 @@ struct Record {
     next: Cell<*const Record>,
 }
 
-// SAFETY: records are published only in a boxed slice; moving Lease never moves a linked record.
+impl Record {
+    const fn empty() -> Self {
+        Self {
+            region: UnsafeCell::new(None),
+            prev: Cell::new(ptr::null()),
+            next: Cell::new(ptr::null()),
+        }
+    }
+}
+
+// SAFETY: linked records stay at a fixed address until unlinked — either in a boxed slice owned by
+// `Records<Box<[Record]>>`, or on `Lease::scope`'s stack frame where `Records<&[Record]>` unlinks
+// them on drop before the frame returns.
 unsafe impl Send for Record {}
-// SAFETY: list access uses the allocation mutex. Only its exclusive Lease owner changes region;
+// SAFETY: list access uses the allocation mutex. Only its exclusive lease owner changes region;
 // readers of that region finish under the same mutex before it is unlinked and cleared.
 unsafe impl Sync for Record {}
 
@@ -570,6 +604,46 @@ mod tests {
         crate::test::allocator(0..bytes.next_multiple_of(512), bytes.next_multiple_of(512))
             .alloc(Kind::Dram, bytes)
             .unwrap()
+    }
+
+    /// Memory placement does not change ordered overlap, external exclusion, or batch rollback.
+    #[test]
+    fn admits_device_memory_uniformly() {
+        for chips in [&[0][..], &[0, 1][..]] {
+            let device = crate::test::device(chips, 8);
+            for kind in [Kind::Dram, Kind::Sram, Kind::DramShared] {
+                let buffer = device.alloc(kind, 256).unwrap();
+                let view = buffer.slice(..).unwrap();
+                let mut first = Lease::new(1);
+                let mut next = Lease::new(2);
+                first.set_owner(Owner::Ordered(1));
+                next.set_owner(Owner::Ordered(2));
+                for before in [Read, Write] {
+                    first.extend([(view, before)]).unwrap();
+                    for after in [Read, Write] {
+                        next.extend([(view, after)]).unwrap();
+                        next.clear();
+                        assert_eq!(
+                            Lease::acquire([(view, after)]).err(),
+                            (before == Write || after == Write).then_some(Error::Busy),
+                        );
+                    }
+                    first.clear();
+                }
+
+                assert_eq!(next.extend([(view, Write), (view, Read)]), Err(Error::Busy));
+                first.extend([(view, Write)]).unwrap();
+                let other = device.alloc(Kind::Dram, 256).unwrap();
+                let other = other.slice(..).unwrap();
+                let _user = Lease::acquire([(other, Write)]).unwrap();
+                for regions in [[(view, Read), (other, Read)], [(other, Read), (view, Read)]] {
+                    assert_eq!(next.extend(regions), Err(Error::Busy));
+                }
+                first.clear();
+                // Neither failed batch retained even the region it could acquire.
+                assert!(Lease::acquire([(view, Write)]).is_ok());
+            }
+        }
     }
 
     /// Two batches that queue the same two allocations in opposite orders, at the same time, wait
@@ -807,5 +881,54 @@ mod tests {
             assert!(queue.poison().get().is_some());
             assert_eq!(observer.as_mut().poll(&mut context), Poll::Ready(Err(Error::Poisoned)));
         }
+    }
+
+    /// A stack-scoped lease holds regions for the body, rolls back partial acquisitions on
+    /// conflict or capacity failure, and unlinks every record on return or panic unwind.
+    #[test]
+    fn stack_scope_holds_and_releases_regions() {
+        let buffer = allocation(256);
+        let first = buffer.slice(..128).unwrap();
+        let second = buffer.slice(128..).unwrap();
+
+        // Holds regions during the body and releases them on return.
+        let value = Lease::scope::<2, _>([Region::from((first, Write)), Region::from((second, Read))], || {
+            assert_eq!(Lease::acquire([(first, Read)]).err(), Some(Error::Busy));
+            assert_eq!(Lease::acquire([(second, Write)]).err(), Some(Error::Busy));
+            assert!(Lease::acquire([(second, Read)]).is_ok());
+            42
+        })
+        .unwrap();
+        assert_eq!(value, 42);
+        assert!(Lease::acquire([(first, Write), (second, Write)]).is_ok());
+
+        // A conflict on a later region rolls back earlier ones in the same scope.
+        let held = Lease::acquire([(second, Write)]).unwrap();
+        assert_eq!(
+            Lease::scope::<2, _>([Region::from((first, Write)), Region::from((second, Read))], || {
+                unreachable!("body must not run on conflict")
+            }),
+            Err(Error::Busy)
+        );
+        assert!(Lease::acquire([(first, Write)]).is_ok());
+        drop(held);
+
+        // Exceeding the stack record limit rolls back earlier regions and returns Capacity.
+        assert_eq!(
+            Lease::scope::<1, _>([Region::from((first, Write)), Region::from((second, Read))], || {
+                unreachable!("body must not run on capacity overflow")
+            }),
+            Err(Error::Capacity)
+        );
+        assert!(Lease::acquire([(first, Write), (second, Write)]).is_ok());
+
+        // Panicking inside the body still unlinks every record before unwinding.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = Lease::scope::<2, _>([Region::from((first, Write)), Region::from((second, Write))], || {
+                panic!("simulated failure inside scope");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert!(Lease::acquire([(first, Write), (second, Write)]).is_ok());
     }
 }

@@ -12,9 +12,9 @@ fn missing<T>() -> T {
 }
 
 async fn launches() -> eyre::Result<()> {
-    type InputC = HbmTensor<i32, m![1], m![B, C]>;
-    type InputD = HbmTensor<i32, m![1], m![B, D]>;
-    type InputE = HbmTensor<i32, m![1], m![B, E]>;
+    type InputC = DramTensor<i32, m![1], m![B, C]>;
+    type InputD = DramTensor<i32, m![1], m![B, D]>;
+    type InputE = DramTensor<i32, m![1], m![B, E]>;
     let (mut device, c, d, e): (Device, InputC, InputD, InputE) = missing();
     launch(bundle_copy, (&mut device, &c)).await?;
     launch(bundle_copy, (&mut device, &d)).await?;

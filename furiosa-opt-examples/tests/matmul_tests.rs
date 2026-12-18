@@ -13,9 +13,9 @@ async fn test_matmul_4096() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::<i8, m![A, B]>::rand(&mut rng);
     let rhs = HostTensor::<i8, m![B]>::rand(&mut rng);
-    let lhs_hbm = lhs.to_hbm(&mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&mut device.pdma).await?;
-    let out = launch(matmul_4096, (&mut device, &lhs_hbm, &rhs_hbm)).await?;
+    let lhs_dram = lhs.to_dram(&mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&mut device.pdma).await?;
+    let out = launch(matmul_4096, (&mut device, &lhs_dram, &rhs_dram)).await?;
 
     let expected: Tensor<_, m![A]> = Tensor::contraction::<m![A, B], _, _>(&lhs.into_inner(), &rhs.into_inner());
     assert_eq!(
@@ -35,10 +35,10 @@ async fn test_matmul_16384() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::<i8, m![A, B]>::rand(&mut rng);
     let rhs = HostTensor::<i8, m![B, C]>::rand(&mut rng);
-    let lhs_hbm = lhs.to_hbm(&mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&mut device.pdma).await?;
+    let lhs_dram = lhs.to_dram(&mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&mut device.pdma).await?;
 
-    let output = launch(matmul_16384, (&mut device, &lhs_hbm, &rhs_hbm)).await?;
+    let output = launch(matmul_16384, (&mut device, &lhs_dram, &rhs_dram)).await?;
     let expected: Tensor<_, m![A, C]> = Tensor::contraction::<m![A, B, C], _, _>(&lhs.into_inner(), &rhs.into_inner());
     assert_eq!(
         expected.into_vec(),
@@ -57,9 +57,9 @@ async fn test_matmul_with_split_reduce() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::<i8, m![A, B]>::rand(&mut rng);
     let rhs = HostTensor::<i8, m![B]>::rand(&mut rng);
-    let lhs_hbm = lhs.to_hbm(&mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&mut device.pdma).await?;
-    let output = launch(matmul_with_split_reduce, (&mut device, &lhs_hbm, &rhs_hbm)).await?;
+    let lhs_dram = lhs.to_dram(&mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&mut device.pdma).await?;
+    let output = launch(matmul_with_split_reduce, (&mut device, &lhs_dram, &rhs_dram)).await?;
 
     let expected: Tensor<_, m![A]> = Tensor::contraction::<m![A, B], _, _>(&lhs.into_inner(), &rhs.into_inner());
     assert_eq!(
@@ -79,9 +79,9 @@ async fn test_matmul_with_cluster_reduce() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::<i8, m![A, B]>::rand(&mut rng);
     let rhs = HostTensor::<i8, m![B, C]>::rand(&mut rng);
-    let lhs_hbm = lhs.to_hbm(&mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&mut device.pdma).await?;
-    let out = launch(matmul_cluster_reduce, (&mut device, &lhs_hbm, &rhs_hbm)).await?;
+    let lhs_dram = lhs.to_dram(&mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&mut device.pdma).await?;
+    let out = launch(matmul_cluster_reduce, (&mut device, &lhs_dram, &rhs_dram)).await?;
 
     let expected: Tensor<_, m![A, C]> =
         Tensor::<_, m![A, C]>::contraction::<m![A, B, C], _, _>(&lhs.into_inner(), &rhs.into_inner());
@@ -101,9 +101,9 @@ async fn test_matmul_with_chip_reduce() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::<i8, m![A, B]>::rand(&mut rng);
     let rhs = HostTensor::<i8, m![B, C]>::rand(&mut rng);
-    let lhs_hbm = lhs.to_hbm(&mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&mut device.pdma).await?;
-    let out = launch(matmul_chip_reduce, (&mut device, &lhs_hbm, &rhs_hbm)).await?;
+    let lhs_dram = lhs.to_dram(&mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&mut device.pdma).await?;
+    let out = launch(matmul_chip_reduce, (&mut device, &lhs_dram, &rhs_dram)).await?;
 
     let expected: Tensor<_, m![A, C]> =
         Tensor::<_, m![A, C]>::contraction::<m![A, B, C], _, _>(&lhs.into_inner(), &rhs.into_inner());
@@ -131,10 +131,10 @@ async fn test_matmul_wo_broadcast() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let lhs = HostTensor::<i8, m![A, B]>::rand(&mut rng);
     let rhs = HostTensor::<i8, m![A, B]>::rand(&mut rng);
-    let lhs_hbm = lhs.to_hbm(&mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&mut device.pdma).await?;
+    let lhs_dram = lhs.to_dram(&mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&mut device.pdma).await?;
 
-    let out = launch(matmul_wo_broadcast, (&mut device, &lhs_hbm, &rhs_hbm)).await?;
+    let out = launch(matmul_wo_broadcast, (&mut device, &lhs_dram, &rhs_dram)).await?;
 
     let expected: Tensor<_, m![1]> = Tensor::contraction::<m![A, B], _, _>(&lhs.into_inner(), &rhs.into_inner());
     assert_eq!(

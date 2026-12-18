@@ -210,47 +210,38 @@ struct TransferContext {
 impl TransferContext {
     fn inline(&self, pairs: &[Pair<'_>]) -> Result<bool> {
         let pieces = self.plan(Direction::Write, pairs)?;
-        let mut acquire = std::pin::pin!(self.driver.dma.acquire());
-        let std::task::Poll::Ready(result) = acquire.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+        if pieces.len() > INLINE_PIECES {
             return Ok(false);
-        };
-        let mut transfer = result?;
-        for piece in &pieces {
+        }
+        if let Some(error) = self.driver.poison.get() {
+            return Err(error.clone());
+        }
+        let regions = pieces.iter().flat_map(|piece| {
             let pair = &pairs[piece.pair];
-            let result = transfer
-                .access((piece.view, Access::Write))
-                .and_then(|()| match pair.pinned {
-                    Some(backing) => transfer.access(Region::host(
-                        Backing {
-                            offset: backing.offset + piece.at,
-                            ..backing
-                        },
-                        piece.view.len(),
-                        Access::Read,
-                    )),
-                    None => Ok(()),
-                });
-            match result {
-                Ok(()) => {}
-                Err(Error::Busy) => return Ok(false),
-                Err(error) => return Err(error),
+            std::iter::once(Region::from((piece.view, Access::Write))).chain(pair.pinned.map(|backing| {
+                Region::host(
+                    Backing {
+                        offset: backing.offset + piece.at,
+                        ..backing
+                    },
+                    piece.view.len(),
+                    Access::Read,
+                )
+            }))
+        });
+        match Lease::scope::<INLINE_RECORDS, _>(regions, || {
+            for piece in &pieces {
+                let Way::Window(source) = piece.way else {
+                    unreachable!("small writes use the window");
+                };
+                self.store_piece(piece, source)?;
             }
+            Ok(())
+        }) {
+            Ok(result) => result.map(|()| true),
+            Err(Error::Busy) => Ok(false),
+            Err(error) => Err(error),
         }
-        let mut stores = Stores::new();
-        for piece in &pieces {
-            let pair = &pairs[piece.pair];
-            let Way::Window(bytes) = piece.way else {
-                unreachable!("small writes use the window");
-            };
-            stores.push((
-                piece,
-                bytes,
-                pair.pinned
-                    .map(|backing| (Arc::clone(backing.dmabuf), piece.at + backing.offset)),
-            ));
-        }
-        self.store(&mut stores)?;
-        Ok(true)
     }
 
     fn topology(&self) -> Topology {
@@ -327,12 +318,7 @@ impl TransferContext {
             let chip = &self.driver.chips[piece.chip];
             let (size, address) = (piece.view.len(), chip.base + piece.view.addr() as u64);
             match piece.way {
-                Way::Window(bytes) => stores.push((
-                    piece,
-                    bytes,
-                    pair.pinned
-                        .map(|backing| (Arc::clone(backing.dmabuf), piece.at + backing.offset())),
-                )),
+                Way::Window(source) => stores.push((piece, source)),
                 // Stripes take turns among the chip's clusters, so each runs on a channel of its own.
                 Way::Stripes(registration, count) => {
                     let backing = pair.pinned.expect("a registration comes with its backing");
@@ -389,10 +375,14 @@ impl TransferContext {
             let registration = pair.pinned.and_then(|pinned| pinned.mapped_to(&self.allocator));
             for (piece, chip) in self.pieces(&pair.view, pair.host.len())?.enumerate() {
                 let at = piece * size;
-                let way = match (small, pair.source, registration) {
-                    (true, source, _) => Way::Window(source.map(|source| &source[at..at + size])),
-                    (_, _, Some(registration)) => Way::Stripes(registration, self.stripes(size)),
-                    _ => Way::Chunks,
+                let way = match (small, pair.source, pair.pinned, registration) {
+                    (true, Some(source), _, _) => Way::Window(WindowSource::Bytes(&source[at..at + size])),
+                    (true, None, Some(backing), _) => {
+                        Way::Window(WindowSource::Pinned(backing.dmabuf.as_ref(), backing.offset() + at))
+                    }
+                    (true, None, None, _) => unreachable!("every write pair has bytes or a pinned backing"),
+                    (false, _, _, Some(registration)) => Way::Stripes(registration, self.stripes(size)),
+                    (false, _, _, None) => Way::Chunks,
                 };
                 pieces.push(Piece {
                     chip,
@@ -408,23 +398,26 @@ impl TransferContext {
 
     /// Stores each of `stores`' bytes through its chip's BAR4 window, then releases its lease.
     fn store(&self, stores: &mut Stores<'_>) -> Result<()> {
-        for (piece, bytes, allocation) in stores.drain(..) {
-            let mmap;
-            let bytes = match bytes {
-                Some(bytes) => bytes,
-                None => {
-                    let (allocation, offset) = allocation.as_ref().expect("pinned window source");
-                    // SAFETY: the host read lease excludes DMA writes throughout the store.
-                    mmap = unsafe { memmap2::Mmap::map(allocation.fd()) }
-                        .map_err(|error| Error::Device(format!("mapping window source: {error}")))?;
-                    &mmap[*offset..*offset + piece.view.len()]
-                }
-            };
-            self.driver.chips[piece.chip]
-                .window
-                .write(piece.view.addr() as u64, bytes)?;
+        for (piece, source) in stores.drain(..) {
+            self.store_piece(piece, source)?;
         }
         Ok(())
+    }
+
+    fn store_piece(&self, piece: &Piece<'_>, source: WindowSource<'_>) -> Result<()> {
+        let mmap;
+        let bytes = match source {
+            WindowSource::Bytes(bytes) => bytes,
+            WindowSource::Pinned(allocation, offset) => {
+                // SAFETY: the host read lease excludes DMA writes throughout the store.
+                mmap = unsafe { memmap2::Mmap::map(allocation.fd()) }
+                    .map_err(|error| Error::Device(format!("mapping window source: {error}")))?;
+                &mmap[offset..offset + piece.view.len()]
+            }
+        };
+        self.driver.chips[piece.chip]
+            .window
+            .write(piece.view.addr() as u64, bytes)
     }
 
     /// Copies a chip piece of `size` mapped bytes splits into: one per channel its chip's
@@ -506,11 +499,18 @@ impl Retained {
     }
 }
 
+/// Where a BAR4 window store reads its host bytes.
+#[derive(Clone, Copy)]
+enum WindowSource<'a> {
+    Bytes(&'a [u8]),
+    Pinned(&'a DmaBuf, usize),
+}
+
 /// How a chip piece's bytes move.
 #[derive(Clone, Copy)]
 enum Way<'a> {
     /// Host stores through the chip's BAR4 window; only small writes take it.
-    Window(Option<&'a [u8]>),
+    Window(WindowSource<'a>),
     /// Copies the chip's clusters run on their PDMA channels, `count` stripes taking turns
     /// among them.
     Stripes(&'a Arc<Registration>, usize),
@@ -528,7 +528,7 @@ struct Piece<'a> {
     way: Way<'a>,
 }
 
-type Stores<'a> = ArrayVec<(&'a Piece<'a>, Option<&'a [u8]>, Option<(Arc<DmaBuf>, usize)>), SLOT>;
+type Stores<'a> = ArrayVec<(&'a Piece<'a>, WindowSource<'a>), SLOT>;
 
 impl Piece<'_> {
     /// The slot entries this piece takes: a window store one, a copy one per stripe or chunk.
@@ -547,6 +547,10 @@ const MMIO_WRITE_LIMIT: usize = 2 << 10;
 /// The smallest share of a chip piece a stripe moves: below it a stripe's own request costs more
 /// than running beside the others saves.
 const STRIPE: usize = 256 << 10;
+/// Pieces an inline BAR4 write holds on the stack before falling back to the queued path.
+const INLINE_PIECES: usize = rngd::MAX_CHIPS as usize;
+/// Access records an inline BAR4 write holds at most: one device and one host region per piece.
+const INLINE_RECORDS: usize = INLINE_PIECES * 2;
 /// Entries one transfer holds.
 const SLOT: usize = 64;
 // A pair takes at most a stripe per channel, of a u8 channel mask, on every chip.
@@ -557,6 +561,140 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+
+    /// A small multi-chip write stays on the inline BAR4 path after a smaller DMA transfer and
+    /// does not depend on DMA queue slots.
+    #[test]
+    fn writes_small_bytes_inline_after_smaller_transfer() {
+        let mut context = Context::from_waker(Waker::noop());
+        let device = crate::test::device(&[0, 1, 2, 3], 8);
+        let fake = crate::driver::dma::fixture::transport(&device.driver.dma);
+        let mut buffer = device.alloc(Kind::Dram, 64).unwrap();
+        let mut host = crate::test::pinned();
+        {
+            let mut read = Box::pin(device.read([(buffer.slice(..).unwrap().on(0).unwrap(), host.slice_mut(..64))]));
+            let result = loop {
+                if let Poll::Ready(result) = read.as_mut().poll(&mut context) {
+                    break result;
+                }
+                device.work().complete(Contention::Wait);
+                fake.pending().into_iter().for_each(|tag| fake.respond(tag, Ok(0)));
+            };
+            assert_eq!(result, Ok(()));
+        }
+
+        // Even when every DMA slot in the queue is busy, a small multi-chip write completes inline through BAR4.
+        let mut held_slots = Vec::new();
+        while let Poll::Ready(Ok(slot)) = std::pin::pin!(device.driver.dma.acquire()).poll(&mut context) {
+            held_slots.push(slot);
+        }
+        assert!(!held_slots.is_empty());
+        assert!(
+            std::pin::pin!(device.driver.dma.acquire())
+                .poll(&mut context)
+                .is_pending()
+        );
+        let bytes = [0x5a; 4 * 64];
+        {
+            let mut write =
+                std::pin::pin!(device.write([(HostBufferSlice::from(&bytes[..]), buffer.slice_mut(..).unwrap())]));
+            assert_eq!(write.as_mut().poll(&mut context), Poll::Ready(Ok(())));
+        }
+        drop(held_slots);
+        assert!(fake.pending().is_empty(), "a small write moves through the window");
+        assert!(Lease::acquire([(buffer.slice(..).unwrap(), Access::Write)]).is_ok());
+    }
+
+    /// A small multi-chip write from a sliced pinned buffer completes inline through BAR4 and
+    /// releases both device and host leases.
+    #[test]
+    fn writes_small_pinned_bytes_inline() {
+        let mut context = Context::from_waker(Waker::noop());
+        let device = crate::test::device(&[0, 1, 2, 3], 8);
+        let fake = crate::driver::dma::fixture::transport(&device.driver.dma);
+        let mut buffer = device.alloc(Kind::Dram, 64).unwrap();
+        let mut host = crate::test::pinned();
+        let offset = 64;
+        let total = 4 * 64;
+        host[offset..offset + total].fill(0x7e);
+
+        {
+            let mut write =
+                std::pin::pin!(device.write([(host.slice(offset..offset + total), buffer.slice_mut(..).unwrap())]));
+            assert_eq!(write.as_mut().poll(&mut context), Poll::Ready(Ok(())));
+        }
+        assert!(
+            fake.pending().is_empty(),
+            "a small pinned write moves through the window"
+        );
+        assert!(Lease::acquire([(buffer.slice(..).unwrap(), Access::Write)]).is_ok());
+        assert_eq!(host[offset], 0x7e);
+    }
+
+    /// A small write batch with more pieces than the inline stack cap (including more than one
+    /// DMA slot) falls back cleanly to the queued path without overflowing `Stores`.
+    #[test]
+    fn falls_back_when_small_write_exceeds_inline_cap() {
+        let mut context = Context::from_waker(Waker::noop());
+        let device = crate::test::device(&[0], 8);
+        let fake = crate::driver::dma::fixture::transport(&device.driver.dma);
+        let count = SLOT + 1;
+        let piece_len = 16;
+        assert!(count * piece_len <= MMIO_WRITE_LIMIT);
+        let buffer = device.alloc(Kind::Dram, count * piece_len).unwrap();
+        let bytes = vec![0x3c; count * piece_len];
+
+        let transfer_context = TransferContext {
+            driver: Arc::clone(&device.driver),
+            allocator: Arc::clone(&device.allocator),
+            work: device.work(),
+        };
+        let over_inline: Vec<_> = (0..INLINE_PIECES + 1)
+            .map(|index| {
+                let slice = &bytes[index * piece_len..(index + 1) * piece_len];
+                let host = HostBufferSlice::from(slice);
+                Pair {
+                    view: buffer.slice(index * piece_len..(index + 1) * piece_len).unwrap(),
+                    host: host.address..host.address + host.len,
+                    pinned: None,
+                    source: Some(slice),
+                }
+            })
+            .collect();
+        assert_eq!(transfer_context.inline(&over_inline), Ok(false));
+
+        {
+            let pairs = (0..count).map(|index| {
+                let start = index * piece_len;
+                let end = start + piece_len;
+                (
+                    HostBufferSlice::from(&bytes[start..end]),
+                    BufferSliceMut(buffer.slice(start..end).unwrap()),
+                )
+            });
+            let mut write = std::pin::pin!(device.write(pairs));
+            assert_eq!(write.as_mut().poll(&mut context), Poll::Ready(Ok(())));
+        }
+        assert!(fake.pending().is_empty(), "small fallback pieces still use the window");
+        assert!(Lease::acquire([(buffer.slice(..).unwrap(), Access::Write)]).is_ok());
+    }
+
+    /// A poisoned device still refuses small inline writes with its recorded failure.
+    #[test]
+    fn refuses_small_inline_write_when_poisoned() {
+        let mut context = Context::from_waker(Waker::noop());
+        let device = crate::test::device(&[0], 8);
+        let mut buffer = device.alloc(Kind::Dram, 64).unwrap();
+        let error = Error::Device("prior failure".into());
+        device.driver.poison.set(error.clone());
+        let bytes = [0x11; 64];
+        {
+            let mut write =
+                std::pin::pin!(device.write([(HostBufferSlice::from(&bytes[..]), buffer.slice_mut(..).unwrap())]));
+            assert_eq!(write.as_mut().poll(&mut context), Poll::Ready(Err(error)));
+        }
+        assert!(Lease::acquire([(buffer.slice(..).unwrap(), Access::Write)]).is_ok());
+    }
 
     /// Dropping an observer during an earlier access does not cancel any transfer pieces.
     #[test]

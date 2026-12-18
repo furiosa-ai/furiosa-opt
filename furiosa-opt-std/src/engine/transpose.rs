@@ -15,7 +15,7 @@ use crate::engine::CanApplyTranspose;
 use crate::runtime::CurrentBackend;
 use crate::scalar::*;
 use crate::tensor::Tensor;
-use crate::tensor::tu::{Position, TuTensor};
+use crate::tensor::tu::{FixedPackets, PendingTagWrite, Position, TuTensor};
 
 /// After the transpose engine.
 #[derive(Debug)]
@@ -36,14 +36,19 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
         constraints::assert_packet_one_flit::<D, Packet>();
     }
 
-    #[doc(hidden)]
-    pub fn new(device: &'l mut TuContext<{ T }>, inner: Tensor<D, Self::Mapping, B>) -> Self {
+    pub(crate) fn new(
+        device: &'l mut TuContext<{ T }>,
+        inner: Tensor<D, Self::Mapping, B>,
+        tag_write: PendingTagWrite<'l>,
+    ) -> Self {
         Self::check_constraints();
 
         Self {
             device,
             inner,
+            time_extent: FixedPackets,
             _position: PhantomData,
+            tag_write,
         }
     }
 }
@@ -69,7 +74,7 @@ impl<
         self,
     ) -> TransposeTensor<'l, T, D, Chip, Cluster, Slice, OutTime, OutPacket, B> {
         verify_transpose::<D, Time, Packet, OutTime, OutPacket>();
-        TransposeTensor::new(self.device, self.inner.transpose(false))
+        TransposeTensor::new(self.device, self.inner.transpose(false), self.tag_write)
     }
 }
 // ANCHOR_END: transpose_impl

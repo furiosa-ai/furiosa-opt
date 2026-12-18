@@ -19,10 +19,10 @@ use furiosa_opt_std::prelude::*;
 async fn run_matmul(device: &mut Device) -> eyre::Result<()> {
     use matmul_4096::{A, B};
     let lhs = HostTensor::<i8, m![A, B]>::zero()
-        .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+        .to_dram::<m![1], m![A, B]>(&mut device.pdma)
         .await?;
     let rhs = HostTensor::<i8, m![B]>::zero()
-        .to_hbm::<m![1], m![B]>(&mut device.pdma)
+        .to_dram::<m![1], m![B]>(&mut device.pdma)
         .await?;
     let _ = launch(matmul_4096::matmul_4096, (device, &lhs, &rhs)).await?;
 

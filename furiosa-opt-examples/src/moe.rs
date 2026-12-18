@@ -21,12 +21,12 @@ type Cluster = m![1];
 #[device(chip = 1, pe = 1)]
 pub fn bounded_dynamic_expert_loop(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![Slice, Group, Width]>,
-    active_experts: &HbmScalar<usize>,
-) -> HbmTensor<i32, Chip, m![Slice, Group, Width]> {
+    input: &DramTensor<i32, Chip, m![Slice, Group, Width]>,
+    active_experts: &DramScalar<usize>,
+) -> DramTensor<i32, Chip, m![Slice, Group, Width]> {
     let input = input.to_dm::<Cluster, m![Slice], m![Group, Width]>(&mut device.tdma);
     let mut output = DmTensor::<i32, Chip, Cluster, m![Slice], m![Group, Width]>::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
 
     let active_experts = active_experts.to_spm(&mut device.tdma);
     for group in 0..Group::SIZE {
@@ -45,7 +45,7 @@ pub fn bounded_dynamic_expert_loop(
         }
     }
 
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 // ANCHOR_END: runtime_work_skipping
 
@@ -54,12 +54,12 @@ pub fn bounded_dynamic_expert_loop(
 #[device(chip = 1, pe = 1)]
 pub fn unrolled_bounded_dynamic_expert_loop(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![Slice, Group, Width]>,
-    active_experts: &HbmScalar<usize>,
-) -> HbmTensor<i32, Chip, m![Slice, Group, Width]> {
+    input: &DramTensor<i32, Chip, m![Slice, Group, Width]>,
+    active_experts: &DramScalar<usize>,
+) -> DramTensor<i32, Chip, m![Slice, Group, Width]> {
     let input = input.to_dm::<Cluster, m![Slice], m![Group, Width]>(&mut device.tdma);
     let mut output = DmTensor::<i32, Chip, Cluster, m![Slice], m![Group, Width]>::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
 
     let active_experts = active_experts.to_spm(&mut device.tdma);
     #[unroll]
@@ -79,18 +79,18 @@ pub fn unrolled_bounded_dynamic_expert_loop(
         }
     }
 
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 // ANCHOR_END: unrolled_runtime_work_skipping
 
-/// Copies one expert group selected by an HBM runtime index.
+/// Copies one expert group selected by a DRAM runtime index.
 /// Execution rejects indices outside `0..Group::SIZE`.
 #[device(chip = 1, pe = 1)]
 pub fn runtime_scalar_indexed_copy(
     device: &mut Device,
-    input: &HbmTensor<i32, Chip, m![Slice, Group, Width]>,
-    selected_group: &HbmScalar<usize>,
-) -> HbmTensor<i32, Chip, m![Slice, Width]> {
+    input: &DramTensor<i32, Chip, m![Slice, Group, Width]>,
+    selected_group: &DramScalar<usize>,
+) -> DramTensor<i32, Chip, m![Slice, Width]> {
     let input = input.to_dm::<Cluster, m![Slice], m![Group, Width]>(&mut device.tdma);
     let mut output = DmTensor::<i32, Chip, Cluster, m![Slice], m![Width]>::new();
     let selected_group = selected_group.to_spm(&mut device.tdma);
@@ -104,7 +104,7 @@ pub fn runtime_scalar_indexed_copy(
         .collect::<m![1], m![Width]>()
         .commit_trim::<m![Width]>()
         .commit_view(output.view_mut());
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
 // ANCHOR: runtime_matmul_guard
@@ -113,15 +113,15 @@ pub fn runtime_scalar_indexed_copy(
 #[device(chip = 1, pe = 1)]
 pub fn bounded_dynamic_matmul(
     device: &mut Device,
-    activation: &HbmTensor<bf16, Chip, m![Slice, MatmulRed]>,
-    weight: &HbmTensor<bf16, Chip, m![Slice, Expert, MatmulOut, MatmulRed]>,
-    active_experts: &HbmScalar<usize>,
-) -> HbmTensor<f32, Chip, m![Slice, Expert, MatmulOut]> {
+    activation: &DramTensor<bf16, Chip, m![Slice, MatmulRed]>,
+    weight: &DramTensor<bf16, Chip, m![Slice, Expert, MatmulOut, MatmulRed]>,
+    active_experts: &DramScalar<usize>,
+) -> DramTensor<f32, Chip, m![Slice, Expert, MatmulOut]> {
     let activation: DmTensor<bf16, Chip, Cluster, m![Slice], m![MatmulRed]> = activation.to_dm(&mut device.tdma);
     let weight: DmTensor<bf16, Chip, Cluster, m![Slice], m![Expert, MatmulOut, MatmulRed]> =
         weight.to_dm(&mut device.tdma);
     let mut output: DmTensor<f32, Chip, Cluster, m![Slice], m![Expert, MatmulOut]> = DmTensor::new();
-    output.view_mut().memset(0.0, &mut device.sub);
+    output.memset(0.0, &mut device.sub);
 
     let active_experts = active_experts.to_spm(&mut device.tdma);
     for expert in 0..Expert::SIZE {
@@ -153,96 +153,96 @@ pub fn bounded_dynamic_matmul(
                 );
         }
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 // ANCHOR_END: runtime_matmul_guard
 
 /// Writes a scalar guard result across one chip.
 #[device(chip = 1, pe = 1)]
-pub fn scalar_guard_one_chip(device: &mut Device, value: HbmScalar<i32>) -> HbmTensor<i32, m![1], m![ScalarOutput]> {
+pub fn scalar_guard_one_chip(device: &mut Device, value: DramScalar<i32>) -> DramTensor<i32, m![1], m![ScalarOutput]> {
     let mut output: DmTensor<i32, m![1], m![1], m![64], m![2]> = DmTensor::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
     let value = value.to_spm(&mut device.tdma);
     if value > 0 {
-        output.view_mut().memset(1, &mut device.sub);
+        output.memset(1, &mut device.sub);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
-/// Writes one when an HBM boolean scalar is true.
+/// Writes one when a DRAM boolean scalar is true.
 #[device(chip = 1, pe = 1)]
-pub fn bool_scalar_guard(device: &mut Device, enabled: &HbmScalar<bool>) -> HbmTensor<i32, m![1], m![ScalarOutput]> {
+pub fn bool_scalar_guard(device: &mut Device, enabled: &DramScalar<bool>) -> DramTensor<i32, m![1], m![ScalarOutput]> {
     let mut output: DmTensor<i32, m![1], m![1], m![64], m![2]> = DmTensor::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
     let enabled = enabled.to_spm(&mut device.tdma);
     if enabled {
-        output.view_mut().memset(1, &mut device.sub);
+        output.memset(1, &mut device.sub);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
 /// Writes the same scalar guard result into every chip's output region.
 #[device(chip = 4, pe = 8)]
 pub fn scalar_guard_all_chips(
     device: &mut Device,
-    value: &HbmScalar<i32>,
-) -> HbmTensor<i32, m![4], m![ChipScalarOutput]> {
+    value: &DramScalar<i32>,
+) -> DramTensor<i32, m![4], m![ChipScalarOutput]> {
     let mut output: DmTensor<i32, m![4], m![2], m![256], m![2]> = DmTensor::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
     let value = value.to_spm(&mut device.tdma);
     if value > 0 {
-        output.view_mut().memset(1, &mut device.sub);
+        output.memset(1, &mut device.sub);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
 /// Writes one when Rust's signed-to-unsigned cast makes the input positive.
 #[device(chip = 1, pe = 1)]
 pub fn signed_to_unsigned_guard(
     device: &mut Device,
-    value: &HbmScalar<i32>,
-) -> HbmTensor<i32, m![1], m![ScalarOutput]> {
+    value: &DramScalar<i32>,
+) -> DramTensor<i32, m![1], m![ScalarOutput]> {
     let mut output: DmTensor<i32, m![1], m![1], m![64], m![2]> = DmTensor::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
     let value = value.to_spm(&mut device.tdma);
     if (value as u32) > 0 {
-        output.view_mut().memset(1, &mut device.sub);
+        output.memset(1, &mut device.sub);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
 /// Writes one when a `u32` survives zero-extension to the target-width `usize`.
 #[device(chip = 1, pe = 1)]
-pub fn u32_to_usize_guard(device: &mut Device, value: &HbmScalar<u32>) -> HbmTensor<i32, m![1], m![ScalarOutput]> {
+pub fn u32_to_usize_guard(device: &mut Device, value: &DramScalar<u32>) -> DramTensor<i32, m![1], m![ScalarOutput]> {
     let mut output: DmTensor<i32, m![1], m![1], m![64], m![2]> = DmTensor::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
     let value = value.to_spm(&mut device.tdma) as usize;
     if value + 1 > u32::MAX as usize {
-        output.view_mut().memset(1, &mut device.sub);
+        output.memset(1, &mut device.sub);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
-/// Writes one when an HBM scalar retains bits above the 32-bit range in SPM.
+/// Writes one when a DRAM scalar retains bits above the 32-bit range in SPM.
 #[device(chip = 1, pe = 1)]
-pub fn u64_scalar_guard(device: &mut Device, value: &HbmScalar<u64>) -> HbmTensor<i32, m![1], m![ScalarOutput]> {
+pub fn u64_scalar_guard(device: &mut Device, value: &DramScalar<u64>) -> DramTensor<i32, m![1], m![ScalarOutput]> {
     let mut output: DmTensor<i32, m![1], m![1], m![64], m![2]> = DmTensor::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
     let value = value.to_spm(&mut device.tdma);
     if value > u32::MAX as u64 {
-        output.view_mut().memset(1, &mut device.sub);
+        output.memset(1, &mut device.sub);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }
 
-/// Writes one when a signed 64-bit HBM scalar is negative.
+/// Writes one when a signed 64-bit DRAM scalar is negative.
 #[device(chip = 1, pe = 1)]
-pub fn i64_scalar_guard(device: &mut Device, value: &HbmScalar<i64>) -> HbmTensor<i32, m![1], m![ScalarOutput]> {
+pub fn i64_scalar_guard(device: &mut Device, value: &DramScalar<i64>) -> DramTensor<i32, m![1], m![ScalarOutput]> {
     let mut output: DmTensor<i32, m![1], m![1], m![64], m![2]> = DmTensor::new();
-    output.view_mut().memset(0, &mut device.sub);
+    output.memset(0, &mut device.sub);
     let value = value.to_spm(&mut device.tdma);
     if value < 0 {
-        output.view_mut().memset(1, &mut device.sub);
+        output.memset(1, &mut device.sub);
     }
-    output.to_hbm(&mut device.tdma)
+    output.to_dram(&mut device.tdma)
 }

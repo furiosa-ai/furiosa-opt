@@ -21,19 +21,19 @@ const DROPPED: usize = 24;
 async fn dropped_launches_run_to_completion() -> eyre::Result<()> {
     let mut device = Device::new(ops::final_layer.topology())?;
     let input = HostTensor::<bf16, m![H]>::from_vec((0..H::SIZE).map(|i| bf16::from_f32((i % 7 + 1) as f32 * 0.1)))
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let rms = HostTensor::<bf16, m![H]>::from_vec(vec![bf16::from_f32(1.0); H::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let mut lm_head = vec![bf16::from_f32(0.0); Wp::SIZE * H::SIZE];
     for row in 0..W::SIZE {
         lm_head[row * H::SIZE] = bf16::from_f32((row % 17) as f32 * 0.01 - 0.08);
     }
     let weight = HostTensor::<bf16, Weight>::from_vec(lm_head)
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut out = HostTensor::<bf16, m![Wp]>::zero().to_hbm(&mut device.pdma).await?;
+    let mut out = HostTensor::<bf16, m![Wp]>::zero().to_dram(&mut device.pdma).await?;
     launch(ops::final_layer, (&mut device, &input, &rms, &weight, &mut out)).await?;
     let expected = out.to_host::<m![Wp]>(&mut device.pdma).await?.into_vec();
 
@@ -60,7 +60,7 @@ async fn dropped_launches_run_to_completion() -> eyre::Result<()> {
     );
     let pattern = vec![bf16::from_f32(-1.0); Wp::SIZE];
     HostTensor::<bf16, m![Wp]>::from_vec(pattern.clone())
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .output(&mut out)
         .await?;
     assert_eq!(out.to_host::<m![Wp]>(&mut device.pdma).await?.into_vec(), pattern);
@@ -73,7 +73,7 @@ async fn dropped_launches_run_to_completion() -> eyre::Result<()> {
     drop_running!();
     drop(out);
     let other = HostTensor::<bf16, m![Wp]>::from_vec(pattern.clone())
-        .to_hbm::<m![1], m![Wp]>(&mut device.pdma)
+        .to_dram::<m![1], m![Wp]>(&mut device.pdma)
         .await?;
     device.synchronize().await?;
     assert_eq!(

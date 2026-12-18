@@ -14,9 +14,9 @@ axes![S = 256, R = 8, K = 32, X = 32];
 #[device(chip = 1)]
 pub fn contract_trf_from_main(
     device: &mut Device,
-    weight: &HbmTensor<i8, Chip, m![S, R, K]>,
-    input: &HbmTensor<i8, Chip, m![X, K]>,
-) -> HbmTensor<i32, Chip, m![S, X, R]> {
+    weight: &DramTensor<i8, Chip, m![S, R, K]>,
+    input: &DramTensor<i8, Chip, m![X, K]>,
+) -> DramTensor<i32, Chip, m![S, X, R]> {
     let weight_dm: DmTensor<i8, Chip, Cluster, m![S], m![R, K]> = weight.to_dm(&mut device.tdma);
     let input_dm: DmTensor<i8, Chip, Cluster, m![S], m![X, K]> = input.to_dm(&mut device.tdma);
 
@@ -41,5 +41,5 @@ pub fn contract_trf_from_main(
         .commit_trim::<m![R]>()
         .commit();
 
-    out.to_hbm(&mut device.tdma)
+    out.to_dram(&mut device.tdma)
 }

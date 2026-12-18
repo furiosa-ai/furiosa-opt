@@ -13,9 +13,9 @@ use furiosa_opt_std::prelude::*;
 async fn test_runtime_if_scalar_index() -> eyre::Result<()> {
     let mut device = Device::new(runtime_if_scalar_index.topology())?;
     let input = HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| x as i8).collect::<Vec<_>>());
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out = launch(runtime_if_scalar_index, (&mut device, &input_hbm)).await?;
+    let out = launch(runtime_if_scalar_index, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         input.clone().into_inner().into_vec(),

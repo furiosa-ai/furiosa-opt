@@ -10,7 +10,7 @@ async fn residents_survive_calls() {
     let mut device = Device::new(stage.topology()).unwrap();
     let values: Vec<i32> = (0..512).collect();
     let input = HostTensor::<i32, m![S, E]>::from_vec(values.clone())
-        .to_hbm::<Chip, m![S, E]>(&mut device.pdma)
+        .to_dram::<Chip, m![S, E]>(&mut device.pdma)
         .await
         .unwrap();
     let mut first = Dm::alloc(&device).unwrap();

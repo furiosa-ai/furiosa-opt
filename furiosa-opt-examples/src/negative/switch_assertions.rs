@@ -22,8 +22,8 @@ pub mod packet {
     #[device(chip = 1)]
     pub fn packet_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
 
@@ -36,14 +36,14 @@ pub mod packet {
             .commit_trim::<m![A # 32]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn collect_time_mismatch(
         device: &mut Device,
-        input: &HbmTensor<bf16, Chip, m![A, B]>,
-        output: &mut HbmTensor<bf16, Chip, m![A, B % 16]>,
+        input: &DramTensor<bf16, Chip, m![A, B]>,
+        output: &mut DramTensor<bf16, Chip, m![A, B % 16]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
 
@@ -59,7 +59,7 @@ pub mod packet {
             .commit_trim::<m![B % 16]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -69,8 +69,8 @@ pub mod broadcast1 {
     #[device(chip = 1)]
     pub fn invalid_slice1_zero(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, D % 4, A, C % 4, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, D % 4, A, C % 4, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -84,14 +84,14 @@ pub mod broadcast1 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice_size(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, D % 4, A, C % 4, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, D % 4, A, C % 4, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -105,14 +105,14 @@ pub mod broadcast1 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice2_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![D % 4, C % 64, A, C / 64, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![D % 4, C % 64, A, C / 64, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -126,14 +126,14 @@ pub mod broadcast1 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_broadcast_axes_not_new(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, C % 4, A, C % 4, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, C % 4, A, C % 4, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -147,14 +147,14 @@ pub mod broadcast1 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice0_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, D % 4, A, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, D % 4, A, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -168,14 +168,14 @@ pub mod broadcast1 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_out_time(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, D % 4, A, E % 4, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, D % 4, A, E % 4, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -189,7 +189,7 @@ pub mod broadcast1 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -199,8 +199,8 @@ pub mod broadcast01 {
     #[device(chip = 1)]
     pub fn invalid_slice0_zero(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, D % 4, A, C / 2 % 2, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, D % 4, A, C / 2 % 2, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -218,14 +218,14 @@ pub mod broadcast01 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice_size(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, D % 4, A, C / 2 % 2, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, D % 4, A, C / 2 % 2, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -243,14 +243,14 @@ pub mod broadcast01 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_time_size(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, D % 4, A, C / 2 % 2, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, D % 4, A, C / 2 % 2, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -268,14 +268,14 @@ pub mod broadcast01 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice2_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 8, D % 8, A / 2, C / 2 % 2, A % 2, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 8, D % 8, A / 2, C / 2 % 2, A % 2, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -293,14 +293,14 @@ pub mod broadcast01 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice_axes_in_broadcast(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, C % 4, A, C / 2 % 2, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, C % 4, A, C / 2 % 2, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -318,14 +318,14 @@ pub mod broadcast01 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_time_axes_in_broadcast(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, A % 4, A, C / 2 % 2, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, A % 4, A, C / 2 % 2, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -343,14 +343,14 @@ pub mod broadcast01 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_out_time(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 4, E % 4, A / 2, C / 2, A % 2, C % 2, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 4, E % 4, A / 2, C / 2, A % 2, C % 2, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -368,7 +368,7 @@ pub mod broadcast01 {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -378,8 +378,8 @@ pub mod transpose {
     #[device(chip = 1)]
     pub fn invalid_time_size(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 64, C % 2, C / 2 % 32, D, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 64, C % 2, C / 2 % 32, D, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -393,14 +393,14 @@ pub mod transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_time_mapping(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![C / 64, C % 2, C / 2 % 32, E % 8, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![C / 64, C % 2, C / 2 % 32, E % 8, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -414,14 +414,14 @@ pub mod transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_transpose_placement(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C / 128, C / 8 % 16, C % 8], m![A, B]>(&mut device.tdma);
 
@@ -435,7 +435,7 @@ pub mod transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }
 
@@ -445,8 +445,8 @@ pub mod inter_transpose {
     #[device(chip = 1)]
     pub fn invalid_time0(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -464,14 +464,14 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_dims(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, Slice, m![A, B]>(&mut device.tdma);
 
@@ -489,14 +489,14 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_time0_size(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -514,14 +514,14 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice2_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C / 128, C % 128], m![A, B]>(&mut device.tdma);
 
@@ -539,14 +539,14 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice0_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -564,14 +564,14 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_time1_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C / 128, C % 128], m![A, B]>(&mut device.tdma);
 
@@ -589,14 +589,14 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_time2_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -615,14 +615,14 @@ pub mod inter_transpose {
                 .commit_trim::<m![B]>()
                 .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_time0_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -640,14 +640,14 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 
     #[device(chip = 1)]
     pub fn invalid_slice1_mismatch(
         device: &mut Device,
-        input: &HbmTensor<i8, Chip, m![A, B]>,
-        output: &mut HbmTensor<i8, Chip, m![A, B]>,
+        input: &DramTensor<i8, Chip, m![A, B]>,
+        output: &mut DramTensor<i8, Chip, m![A, B]>,
     ) {
         let input_dm = input.to_dm::<Cluster, m![C], m![A, B]>(&mut device.tdma);
 
@@ -665,6 +665,6 @@ pub mod inter_transpose {
             .commit_trim::<m![B]>()
             .commit();
 
-        result.view().to_hbm_view(&mut device.tdma, output.view_mut());
+        result.view().to_dram_view(&mut device.tdma, output.view_mut());
     }
 }

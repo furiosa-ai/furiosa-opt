@@ -7,7 +7,7 @@ pub(crate) const F8E5_ZERO: u8 = 0x00;
 pub(crate) const F8E5_NEG_ZERO: u8 = 0x80;
 pub(crate) const F8E5_ONE: u8 = 0x3c; // sign 0, exp 15, mantissa 0
 
-pub(crate) fn f8_e5_to_f32(bits: u8) -> f32 {
+pub(crate) const fn f8_e5_to_f32(bits: u8) -> f32 {
     let sign = ((bits >> 7) & 1) as u32;
     let exp = ((bits >> 2) & 0x1f) as u32;
     let mant = (bits & 0x3) as u32;
@@ -28,7 +28,7 @@ pub(crate) fn f8_e5_to_f32(bits: u8) -> f32 {
     }
 }
 
-pub(crate) fn f8_e5_from_f32(v: f32) -> u8 {
+pub(crate) const fn f8_e5_from_f32(v: f32) -> u8 {
     if v.is_nan() {
         return 0x7e; // qNaN: exp 0x1f, mantissa nonzero
     }
@@ -50,7 +50,7 @@ pub(crate) fn f8_e5_from_f32(v: f32) -> u8 {
     if biased <= 0 {
         // Subnormal: round a / 2^-16 to the nearest representable mantissa.
         let sub = (a * 65536.0).round() as u32;
-        return sign | (sub.min(3) as u8);
+        return sign | (if sub > 3 { 3 } else { sub } as u8);
     }
     // Normal: keep the top 2 mantissa bits, round half up (carry into exponent).
     let mut mant2 = man >> 21;

@@ -14,9 +14,9 @@ type Cl = m![2];
 #[device(chip = 1)]
 pub fn bias_partition_broadcast(
     device: &mut Device,
-    bias: &HbmTensor<bf16, Chip, m![Feat, Quad]>,
-) -> HbmTensor<bf16, Chip, m![Feat, 2, Quad]> {
+    bias: &DramTensor<bf16, Chip, m![Feat, Quad]>,
+) -> DramTensor<bf16, Chip, m![Feat, 2, Quad]> {
     // The output keeps the `2` axis, so the read-only fill needs no write-side collapse.
     let bias_dm: DmTensor<bf16, Chip, Cl, Slice, m![Quad]> = bias.to_dm(&mut device.tdma);
-    bias_dm.to_hbm(&mut device.tdma)
+    bias_dm.to_dram(&mut device.tdma)
 }

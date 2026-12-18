@@ -13,21 +13,16 @@ fn link_furiosa_mapping_impl() {
     let impl_target_dir = out_dir.join("furiosa-mapping-impl-target");
 
     let lib_name = "furiosa_mapping_impl";
-    // Forward TARGET to the inner cargo (private) and the download URL
-    // (public) so the .a matches the consumer triple under cross-compile.
+    // Forward TARGET into the download URL so the .a matches the consumer triple under cross-compile.
     let target = std::env::var("TARGET")
         .expect("TARGET is always set by cargo for build scripts; if you're invoking build.rs by hand, set TARGET to the target triple");
-    // Inner cargo's --target puts output under <target-dir>/<triple>/<profile>/.
     let release_dir = impl_target_dir.join(&target).join("release");
     let lib = release_dir.join(format!("lib{lib_name}.a"));
-
-    #[allow(unused_assignments, unused_mut)]
-    let mut is_public = true;
 
     std::fs::create_dir_all(&release_dir).expect("failed to create impl target dir");
     if let Ok(prebuilt) = std::env::var("FURIOSA_MAPPING_IMPL_LOCAL_PREBUILT") {
         std::fs::copy(&prebuilt, &lib).expect("failed to copy FURIOSA_MAPPING_IMPL_LOCAL_PREBUILT");
-    } else if is_public {
+    } else {
         // Public (crates.io) builds fetch a prebuilt
         // libfuriosa_mapping_impl.a from the release matching this
         // crate's version, verify SHA256SUMS, and

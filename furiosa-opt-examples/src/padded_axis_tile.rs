@@ -23,15 +23,15 @@ pub type ChunkedPadded = m![Padded / 8, Padded % 8, H];
 #[device(chip = 1)]
 pub fn padded_symbol_chunk_copy(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, ChunkedPadded>,
-) -> HbmTensor<bf16, Chip, ChunkedPadded> {
-    let mut output = HbmTensor::<bf16, Chip, ChunkedPadded>::new();
+    input: &DramTensor<bf16, Chip, ChunkedPadded>,
+) -> DramTensor<bf16, Chip, ChunkedPadded> {
+    let mut output = DramTensor::<bf16, Chip, ChunkedPadded>::new();
     for i in 0..3 {
         let src = input.view().tile::<m![Padded / 8], 1, m![1 # 3, Padded % 8, H]>(i);
         let dst = output
             .view_mut()
             .tile::<m![Padded / 8], 1, m![1 #{!} 3, Padded % 8, H]>(i);
-        src.to_hbm_view(&mut device.tdma, dst);
+        src.to_dram_view(&mut device.tdma, dst);
     }
     output
 }
@@ -40,13 +40,13 @@ pub fn padded_symbol_chunk_copy(
 #[device(chip = 1)]
 pub fn padded_axis_chunk_read(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, Chunked>,
-) -> HbmTensor<bf16, Chip, Chunk> {
-    let mut output = HbmTensor::<bf16, Chip, Chunk>::new();
+    input: &DramTensor<bf16, Chip, Chunked>,
+) -> DramTensor<bf16, Chip, Chunk> {
+    let mut output = DramTensor::<bf16, Chip, Chunk>::new();
     let src = input
         .view()
         .tile::<m![Live # 24 / 8], 1, m![1 # 3, Live # 24 % 8, H]>(1);
-    src.to_hbm_view(&mut device.tdma, output.view_mut());
+    src.to_dram_view(&mut device.tdma, output.view_mut());
     output
 }
 
@@ -57,13 +57,13 @@ pub type ChunkedDivisible = m![Divisible # 32 / 8, Divisible # 32 % 8, H];
 #[device(chip = 1)]
 pub fn divisible_chunk_read(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, ChunkedDivisible>,
-) -> HbmTensor<bf16, Chip, m![Divisible # 32 % 8, H]> {
-    let mut output = HbmTensor::<bf16, Chip, m![Divisible # 32 % 8, H]>::new();
+    input: &DramTensor<bf16, Chip, ChunkedDivisible>,
+) -> DramTensor<bf16, Chip, m![Divisible # 32 % 8, H]> {
+    let mut output = DramTensor::<bf16, Chip, m![Divisible # 32 % 8, H]>::new();
     let src = input
         .view()
         .tile::<m![Divisible # 32 / 8], 1, m![1 # 4, Divisible # 32 % 8, H]>(1);
-    src.to_hbm_view(&mut device.tdma, output.view_mut());
+    src.to_dram_view(&mut device.tdma, output.view_mut());
     output
 }
 
@@ -73,11 +73,11 @@ pub type ChunkedPlain = m![Plain / 8, Plain % 8, H];
 #[device(chip = 1)]
 pub fn plain_chunk_read(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, ChunkedPlain>,
-) -> HbmTensor<bf16, Chip, m![Plain % 8, H]> {
-    let mut output = HbmTensor::<bf16, Chip, m![Plain % 8, H]>::new();
+    input: &DramTensor<bf16, Chip, ChunkedPlain>,
+) -> DramTensor<bf16, Chip, m![Plain % 8, H]> {
+    let mut output = DramTensor::<bf16, Chip, m![Plain % 8, H]>::new();
     let src = input.view().tile::<m![Plain / 8], 1, m![1 # 3, Plain % 8, H]>(1);
-    src.to_hbm_view(&mut device.tdma, output.view_mut());
+    src.to_dram_view(&mut device.tdma, output.view_mut());
     output
 }
 
@@ -85,12 +85,12 @@ pub fn plain_chunk_read(
 #[device(chip = 1)]
 pub fn divisible_last_live_chunk_read(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, ChunkedDivisible>,
-) -> HbmTensor<bf16, Chip, m![Divisible # 32 % 8, H]> {
-    let mut output = HbmTensor::<bf16, Chip, m![Divisible # 32 % 8, H]>::new();
+    input: &DramTensor<bf16, Chip, ChunkedDivisible>,
+) -> DramTensor<bf16, Chip, m![Divisible # 32 % 8, H]> {
+    let mut output = DramTensor::<bf16, Chip, m![Divisible # 32 % 8, H]>::new();
     let src = input
         .view()
         .tile::<m![Divisible # 32 / 8], 1, m![1 # 4, Divisible # 32 % 8, H]>(2);
-    src.to_hbm_view(&mut device.tdma, output.view_mut());
+    src.to_dram_view(&mut device.tdma, output.view_mut());
     output
 }

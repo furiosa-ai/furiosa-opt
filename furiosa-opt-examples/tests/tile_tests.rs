@@ -10,13 +10,13 @@ async fn test_tile_simple_host() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i8, m![A, B]>::rand(&mut rng);
     let mut device = Device::new(tile_simple.topology())?;
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
     // Device operation via launch
-    let output_hbm = launch(tile_simple, (&mut device, input_hbm.view())).await?;
+    let output_dram = launch(tile_simple, (&mut device, input_dram.view())).await?;
 
     // Host operation: transfer back
-    let output = output_hbm.to_host::<m![B, A]>(&mut device.pdma).await?;
+    let output = output_dram.to_host::<m![B, A]>(&mut device.pdma).await?;
 
     assert_eq!(
         input.into_inner().transpose::<m![B, A]>(false).into_vec(),
@@ -36,7 +36,7 @@ async fn test_tile_window_commit_host() -> eyre::Result<()> {
     let mut device = Device::new(tile_window_commit.topology())?;
 
     let input = HostTensor::<f32, m![D]>::from_vec((0..64).map(|x| x as f32).collect::<Vec<_>>())
-        .to_hbm::<m![1], m![D]>(&mut device.pdma)
+        .to_dram::<m![1], m![D]>(&mut device.pdma)
         .await?;
 
     let output = launch(tile_window_commit, (&mut device, &input)).await?;
@@ -69,10 +69,10 @@ async fn test_dm_bottom_padding_does_not_overwrite_second_half() -> eyre::Result
 
     let mut device = Device::new(update_first_half.topology())?;
     let updates = HostTensor::<f4e2m1, m![P, R, L]>::from_vec(vec![update; len])
-        .to_hbm::<m![1], m![P, R, L]>(&mut device.pdma)
+        .to_dram::<m![1], m![P, R, L]>(&mut device.pdma)
         .await?;
     let initial = HostTensor::<f4e2m1, m![P, R, L]>::from_vec(vec![initial; len])
-        .to_hbm::<m![1], m![P, R, L]>(&mut device.pdma)
+        .to_dram::<m![1], m![P, R, L]>(&mut device.pdma)
         .await?;
 
     let output = launch(update_first_half, (&mut device, &updates, &initial)).await?;

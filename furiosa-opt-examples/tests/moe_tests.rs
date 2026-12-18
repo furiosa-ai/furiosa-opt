@@ -5,9 +5,9 @@ use furiosa_opt_examples::moe::{
 use furiosa_opt_std::prelude::*;
 
 #[tokio::test]
-async fn hbm_scalar_can_move_into_a_kernel() -> eyre::Result<()> {
+async fn dram_scalar_can_move_into_a_kernel() -> eyre::Result<()> {
     let mut device = Device::new(scalar_guard_one_chip.topology())?;
-    let scalar = HbmScalar::from_host(1, &mut device.pdma).await?;
+    let scalar = DramScalar::from_host(1, &mut device.pdma).await?;
     let output = launch(scalar_guard_one_chip, (&mut device, scalar)).await?;
     let output = output.to_host::<m![ScalarOutput]>(&mut device.pdma).await?.into_vec();
 
@@ -16,11 +16,11 @@ async fn hbm_scalar_can_move_into_a_kernel() -> eyre::Result<()> {
 }
 
 #[tokio::test]
-async fn bool_hbm_scalar_controls_a_branch() -> eyre::Result<()> {
+async fn bool_dram_scalar_controls_a_branch() -> eyre::Result<()> {
     let mut device = Device::new(bool_scalar_guard.topology())?;
-    let mut enabled = HbmScalar::from_host(false, &mut device.pdma).await?;
+    let mut enabled = DramScalar::from_host(false, &mut device.pdma).await?;
     for value in [false, true] {
-        HbmScalar::from_host(value, &mut device.pdma)
+        DramScalar::from_host(value, &mut device.pdma)
             .output(&mut enabled)
             .await?;
         let output = launch(bool_scalar_guard, (&mut device, &enabled)).await?;
@@ -37,14 +37,14 @@ async fn bounded_dynamic_loop_handles_empty_partial_and_full_ranges() -> eyre::R
         .map(|value| value as i32)
         .collect::<Vec<_>>();
     let input = HostTensor::<i32, m![Slice, Group, Width]>::from_vec(input_values.clone());
-    let input = input.to_hbm(&mut device.pdma).await?;
+    let input = input.to_dram(&mut device.pdma).await?;
 
-    let mut active_experts_hbm = HbmScalar::<usize>::from_host(0, &mut device.pdma).await?;
+    let mut active_experts_dram = DramScalar::<usize>::from_host(0, &mut device.pdma).await?;
     for active_experts in [0, 1, 2, Group::SIZE, Group::SIZE + 1, usize::MAX] {
-        HbmScalar::from_host(active_experts, &mut device.pdma)
-            .output(&mut active_experts_hbm)
+        DramScalar::from_host(active_experts, &mut device.pdma)
+            .output(&mut active_experts_dram)
             .await?;
-        let output = launch(bounded_dynamic_expert_loop, (&mut device, &input, &active_experts_hbm)).await?;
+        let output = launch(bounded_dynamic_expert_loop, (&mut device, &input, &active_experts_dram)).await?;
         let output = output
             .to_host::<m![Slice, Group, Width]>(&mut device.pdma)
             .await?
@@ -73,12 +73,12 @@ async fn unrolled_loop_keeps_the_runtime_guard() -> eyre::Result<()> {
         .map(|value| value as i32)
         .collect::<Vec<_>>();
     let input = HostTensor::<i32, m![Slice, Group, Width]>::from_vec(input_values.clone())
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
-    let mut active = HbmScalar::<usize>::from_host(0, &mut device.pdma).await?;
+    let mut active = DramScalar::<usize>::from_host(0, &mut device.pdma).await?;
 
     for active_experts in [0, 1, 2, Group::SIZE, Group::SIZE + 1] {
-        HbmScalar::from_host(active_experts, &mut device.pdma)
+        DramScalar::from_host(active_experts, &mut device.pdma)
             .output(&mut active)
             .await?;
         let output = launch(unrolled_bounded_dynamic_expert_loop, (&mut device, &input, &active))
@@ -109,14 +109,14 @@ async fn bounded_dynamic_matmul_skips_inactive_experts() -> eyre::Result<()> {
         })
         .collect::<Vec<_>>();
     let weight = HostTensor::<bf16, m![Slice, Expert, MatmulOut, MatmulRed]>::from_vec(weight_values);
-    let activation = activation.to_hbm(&mut device.pdma).await?;
-    let weight = weight.to_hbm(&mut device.pdma).await?;
+    let activation = activation.to_dram(&mut device.pdma).await?;
+    let weight = weight.to_dram(&mut device.pdma).await?;
 
     for active_experts in [0usize, 3, 8] {
-        let active_experts_hbm = HbmScalar::<usize>::from_host(active_experts, &mut device.pdma).await?;
+        let active_experts_dram = DramScalar::<usize>::from_host(active_experts, &mut device.pdma).await?;
         let output = launch(
             bounded_dynamic_matmul,
-            (&mut device, &activation, &weight, &active_experts_hbm),
+            (&mut device, &activation, &weight, &active_experts_dram),
         )
         .await?
         .to_host::<m![Slice, Expert, MatmulOut]>(&mut device.pdma)

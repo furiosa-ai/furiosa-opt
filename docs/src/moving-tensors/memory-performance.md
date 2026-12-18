@@ -10,7 +10,7 @@ Each memory type has a peak bandwidth per chip:
 | Memory | Peak Bandwidth |
 |--------|---------------|
 | DM | 2 TB/s per chip |
-| HBM | 1.5 TB/s per chip |
+| DRAM | 1.5 TB/s per chip |
 
 Reaching these peaks requires specific access patterns.
 The following table lists rules whose violation degrades throughput, and the sections below explain each memory type and factor in detail:
@@ -20,12 +20,12 @@ The following table lists rules whose violation degrades throughput, and the sec
 | DM | Bank starvation | < 64 consecutive same-bank accesses | NoC timeout → hardware reset |
 | DM | DMN interleaving | Alternate across 2 DMNs per cluster | 50% bandwidth loss |
 | DM | Slice interleaving | Spread across 32 slices per DMN | Command queue contention |
-| HBM | Alignment | 256-byte aligned access | Unaligned read: 2× penalty. Unaligned write: ~50× penalty (RMW) |
-| HBM | Bank conflicts | Avoid row switches within same bank | 30–40× degradation |
-| HBM | Channel interleaving | Spread across 32 channels | Reduced parallelism |
+| DRAM | Alignment | 256-byte aligned access | Unaligned read: 2× penalty. Unaligned write: ~50× penalty (RMW) |
+| DRAM | Bank conflicts | Avoid row switches within same bank | 30–40× degradation |
+| DRAM | Channel interleaving | Spread across 32 channels | Reduced parallelism |
 
-Use the tables first to choose alignment, interleaving, and packet sizes, then use the detailed sections to diagnose bank starvation or HBM conflicts.
-The rule table identifies the limiting resource for a candidate mapping, and the DM, SPM, or HBM section explains it.
+Use the tables first to choose alignment, interleaving, and packet sizes, then use the detailed sections to diagnose bank starvation or DRAM conflicts.
+The rule table identifies the limiting resource for a candidate mapping, and the DM, SPM, or DRAM section explains it.
 
 
 ## Data Memory (DM)
@@ -125,11 +125,12 @@ See [Schedule Viewer](../tools/schedule-viewer.md) for a scheduling visualizatio
 
 
 
-## High-Bandwidth Memory (HBM)
+## DRAM
 
-HBM holds 48GB per chip and delivers 1.5 TB/s aggregate bandwidth, but reaching that peak requires 256-byte-aligned access and channel interleaving across all 32 channels.
+DRAM is High-Bandwidth Memory (HBM).
+It holds 48GB per chip and delivers 1.5 TB/s aggregate bandwidth, but reaching that peak requires 256-byte-aligned access and channel interleaving across all 32 channels.
 Misaligned writes and bank conflicts can degrade throughput by 30–50×.
-The following table summarizes the HBM geometry:
+The following table summarizes the DRAM geometry:
 
 | Unit | Count |
 |------|-------|
@@ -145,7 +146,7 @@ The following table summarizes the HBM geometry:
 ### Peak Bandwidth
 
 Saturating a single DMA Engine (256GB/s capacity) requires interleaving accesses across multiple channels.
-Peak HBM bandwidth reaches 1.5TB/s per chip through parallel operation of stacks and channels.
+Peak DRAM bandwidth reaches 1.5TB/s per chip through parallel operation of stacks and channels.
 The channel controller transfers 64B/cycle at 0.75GHz,[^HBM] yielding 48GB/s per channel (0.75GHz x 64B/cycle) or 1.5TB/s per chip (48GB/s x 32 channels).
 The fundamental transfer unit is 256 bytes, requiring 4 clock cycles per channel.
 
@@ -159,7 +160,7 @@ The following sections describe causes of performance degradation and how to avo
 
 ### Address Space in a Chip
 
-The HBM address space uses a non-linear bit mapping optimized for parallel sequential access.
+The DRAM address space uses a non-linear bit mapping optimized for parallel sequential access.
 This design maximizes parallelism and minimizes overhead:
 
 | Bit # | Main Component   | Additional Components |
@@ -189,7 +190,7 @@ This bit ordering ensures that sequential accesses are spread across stacks, cha
 
 ### Misaligned Access
 
-Misaligned access degrades HBM performance substantially.
+Misaligned access degrades DRAM performance substantially.
 Reads crossing a 256-byte boundary require two transfers (2x penalty), and unaligned writes require a Read-Modify-Write (RMW) operation (roughly 50x penalty).
 The 256-byte minimum access unit is defined by bits 0-7 (the eight LSBs), so data that crosses this boundary incurs these penalties.
 
@@ -202,7 +203,7 @@ The 256-byte minimum access unit is defined by bits 0-7 (the eight LSBs), so dat
 
 ### Bank Conflict
 
-HBM banks hold one open row at a time.
+DRAM banks hold one open row at a time.
 Switching to a different row within the same bank requires closing the current row and opening the new one.
 This adds 40-50 ns (60-75 cycles at 1.5 GHz) of latency, which is 30-40x slower than accessing an already-open row.
 This penalty occurs whenever consecutive accesses target different rows within the same bank.
@@ -228,7 +229,7 @@ Compilers and programmers should estimate row-switch costs when generating code.
 
 `tCCD` (Column-to-Column Delay) is the minimum time between consecutive read or write commands on the same channel, which determines the maximum command issue rate.
 In most access patterns, bank conflicts or channel interleaving dominate before `tCCD` becomes the bottleneck.
-Vendor specifications set `tCCD` values based on analog constraints for accessing `DRAM` stack layers and shared resources.
+Vendor specifications set `tCCD` values based on analog constraints for accessing HBM stack layers and shared resources.
 
 The `tCCD` value depends on which memory resources consecutive commands target:
 

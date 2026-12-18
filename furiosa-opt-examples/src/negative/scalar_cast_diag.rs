@@ -19,8 +19,8 @@ axes![A = 512];
 #[device(chip = 1)]
 pub fn scalar_cast_missing_const(
     device: &mut Device,
-    input: &HbmTensor<f32, Chip, m![A]>,
-) -> HbmTensor<f32, Chip, m![A]> {
+    input: &DramTensor<f32, Chip, m![A]>,
+) -> DramTensor<f32, Chip, m![A]> {
     let input_dm = input.to_dm::<Cluster, m![A / 2], m![A % 2]>(&mut device.tdma);
 
     let result: DmTensor<f32, Chip, Cluster, m![A / 2], m![A % 2]> = device
@@ -38,5 +38,5 @@ pub fn scalar_cast_missing_const(
         .commit_trim::<m![A % 2]>()
         .commit();
 
-    result.to_hbm(&mut device.tdma)
+    result.to_dram(&mut device.tdma)
 }

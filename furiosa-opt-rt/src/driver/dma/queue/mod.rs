@@ -233,18 +233,24 @@ pub(crate) mod fixture {
     /// Adds a one-byte read of `buffer` to `transfer`, into `host` when given, else into
     /// borrowed host bytes.
     pub(crate) fn push(transfer: &mut Transfer<'_>, buffer: &crate::Buffer, host: Option<&crate::Pinned>) {
+        let mut regions = Vec::with_capacity(2);
         let host = match host {
             Some(host) => {
                 let backing = host.slice(..).pinned.unwrap();
-                transfer
-                    .access(crate::buffer::Region::host(backing, 1, Access::Write))
-                    .unwrap();
+                regions.push(crate::buffer::Region::host(backing, 1, Access::Write));
                 Host::Owned(Arc::clone(backing.dmabuf), 0)
             }
             None => Host::Borrowed(0),
         };
+        regions.push(crate::buffer::Region::from((buffer.slice(..).unwrap(), Access::Read)));
+        {
+            let mut slot = transfer.queue.slots[transfer.index].lock().unwrap();
+            slot.access
+                .get_or_insert_with(|| crate::buffer::Lease::new(DEPTH as usize * 2))
+                .extend(regions)
+                .unwrap();
+        }
         let command = Command::new(0, Direction::Read, host, 0, 1);
-        transfer.access((buffer.slice(..).unwrap(), Access::Read)).unwrap();
         transfer.push(Route::Channel(command));
     }
 

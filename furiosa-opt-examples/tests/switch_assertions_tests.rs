@@ -11,10 +11,10 @@ mod alignment {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(aligned_fetch_packet_i8, (&mut device, &input, &mut output)).await?;
 
@@ -29,10 +29,10 @@ mod alignment {
                 .map(|x| bf16::from_f32(x as f32))
                 .collect::<Vec<_>>(),
         )
-        .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+        .to_dram::<m![1], m![A, B]>(&mut device.pdma)
         .await?;
 
-        let mut output = HbmTensor::<bf16, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<bf16, m![1], m![A, B]>::new();
 
         launch(aligned_fetch_packet_bf16, (&mut device, &input, &mut output)).await?;
 
@@ -50,10 +50,10 @@ pub mod packet {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(packet_padding_unchanged, (&mut device, &input, &mut output)).await?;
 
@@ -66,10 +66,10 @@ pub mod packet {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(packet_padding_added_in_switch, (&mut device, &input, &mut output)).await?;
 
@@ -82,10 +82,10 @@ pub mod packet {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(packet_nested_padding, (&mut device, &input, &mut output)).await?;
 
@@ -98,10 +98,10 @@ pub mod packet {
 
         let input =
             HostTensor::<i8, m![A, C]>::from_vec((0..<m![A, C]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, C]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, C]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, C / 16, C % 16]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, C / 16, C % 16]>::new();
 
         launch(packet_restructuring, (&mut device, &input, &mut output)).await?;
 
@@ -114,10 +114,10 @@ pub mod packet {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(valid_padding, (&mut device, &input, &mut output)).await?;
 
@@ -135,10 +135,10 @@ pub mod slice {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, B]>::new();
 
         launch(valid_matching_slice_sizes, (&mut device, &input, &mut output)).await?;
 
@@ -156,10 +156,10 @@ mod broadcast1 {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 16, 1 # 4, C % 4, A, C / 4 % 4, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 16, 1 # 4, C % 4, A, C / 4 % 4, B]>::new();
 
         launch(valid_basic, (&mut device, &input, &mut output)).await?;
 
@@ -172,10 +172,10 @@ mod broadcast1 {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 4, 1 # 4, A, C % 4, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 4, 1 # 4, A, C % 4, B]>::new();
 
         launch(valid_degenerate, (&mut device, &input, &mut output)).await?;
 
@@ -192,10 +192,10 @@ mod broadcast01 {
         let mut device = Device::new(valid_only_slice1.topology())?;
 
         let input = HostTensor::<i8, m![B]>::from_vec((0..<m![B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-            .to_hbm::<m![1], m![B]>(&mut device.pdma)
+            .to_dram::<m![1], m![B]>(&mut device.pdma)
             .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![F / 4, E / 4, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![F / 4, E / 4, B]>::new();
 
         launch(valid_only_slice1, (&mut device, &input, &mut output)).await?;
 
@@ -208,10 +208,10 @@ mod broadcast01 {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 4, D % 4, A / 2, C / 2 % 2, A % 2, C % 2, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 4, D % 4, A / 2, C / 2 % 2, A % 2, C % 2, B]>::new();
 
         launch(valid_with_time0, (&mut device, &input, &mut output)).await?;
 
@@ -224,10 +224,10 @@ mod broadcast01 {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 4, 1 # 4, A, C / 2 % 2, C % 2, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 4, 1 # 4, A, C / 2 % 2, C % 2, B]>::new();
 
         launch(valid_broadcast_with_padding, (&mut device, &input, &mut output)).await?;
 
@@ -245,10 +245,10 @@ mod transpose {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 64, C % 2, C / 2 % 32, A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 64, C % 2, C / 2 % 32, A, B]>::new();
 
         launch(valid_single_axis, (&mut device, &input, &mut output)).await?;
 
@@ -261,10 +261,10 @@ mod transpose {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 128, C % 8, C / 8 % 16, A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 128, C % 8, C / 8 % 16, A, B]>::new();
 
         launch(valid_three_axes, (&mut device, &input, &mut output)).await?;
 
@@ -277,10 +277,10 @@ mod transpose {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 16, C % 4, C / 4 % 4, A, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 16, C % 4, C / 4 % 4, A, B]>::new();
 
         launch(valid_split_inner, (&mut device, &input, &mut output)).await?;
 
@@ -298,10 +298,10 @@ mod inter_transpose {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![C / 32, A / 2 % 2, C % 16, A / 4, A % 2, C / 16 % 2, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![C / 32, A / 2 % 2, C % 16, A / 4, A % 2, C / 16 % 2, B]>::new();
 
         launch(valid, (&mut device, &input, &mut output)).await?;
 
@@ -314,10 +314,10 @@ mod inter_transpose {
 
         let input =
             HostTensor::<i8, m![A, B]>::from_vec((0..<m![A, B]>::SIZE).map(|x| (x % 256) as i8).collect::<Vec<_>>())
-                .to_hbm::<m![1], m![A, B]>(&mut device.pdma)
+                .to_dram::<m![1], m![A, B]>(&mut device.pdma)
                 .await?;
 
-        let mut output = HbmTensor::<i8, m![1], m![A, C % 32, C / 32 % 8, B]>::new();
+        let mut output = DramTensor::<i8, m![1], m![A, C % 32, C / 32 % 8, B]>::new();
 
         launch(valid_degenerate, (&mut device, &input, &mut output)).await?;
 

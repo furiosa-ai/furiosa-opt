@@ -37,11 +37,11 @@ async fn answer_swap_halves() -> eyre::Result<()> {
     );
 
     let mut device = Device::new(swap_halves.topology())?;
-    let input_hbm = HostTensor::<bf16, m![A, X]>::from_vec(input_vals)
-        .to_hbm::<Chip, m![A, X]>(&mut device.pdma)
+    let input_dram = HostTensor::<bf16, m![A, X]>::from_vec(input_vals)
+        .to_dram::<Chip, m![A, X]>(&mut device.pdma)
         .await?;
 
-    let out = launch(swap_halves, (&mut device, &input_hbm)).await?;
+    let out = launch(swap_halves, (&mut device, &input_dram)).await?;
 
     assert_eq!(
         expected,

@@ -138,7 +138,7 @@ type Slice = m![1 # 256];
 
 /// `A` `i32` values are 8 KiB per slice, filling the file exactly. This is the largest legal store.
 #[device(chip = 1)]
-pub fn to_vrf_fills_file(device: &mut Device, input: &HbmTensor<i32, Chip, m![A]>) {
+pub fn to_vrf_fills_file(device: &mut Device, input: &DramTensor<i32, Chip, m![A]>) {
     let dm = input.to_dm::<Cluster, Slice, m![A]>(&mut device.tdma);
 
     let _vrf: VrfTensor<i32, Chip, Cluster, Slice, m![A]> = device
@@ -153,7 +153,7 @@ pub fn to_vrf_fills_file(device: &mut Device, input: &HbmTensor<i32, Chip, m![A]
 /// The same capacity through the vector engine's write port: `A` `f32` values are 8 KiB per slice,
 /// so the pass output fills the file exactly.
 #[device(chip = 1)]
-pub fn ve_to_vrf_fills_file(device: &mut Device, input: &HbmTensor<f32, Chip, m![A]>) {
+pub fn ve_to_vrf_fills_file(device: &mut Device, input: &DramTensor<f32, Chip, m![A]>) {
     let dm = input.to_dm::<Cluster, Slice, m![A]>(&mut device.tdma);
 
     let _vrf: VrfTensor<f32, Chip, Cluster, Slice, m![A]> = device

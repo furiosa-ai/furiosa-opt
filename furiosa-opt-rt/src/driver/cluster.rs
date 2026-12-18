@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use super::kernel::map::Mapping;
+use super::kernel::usage;
 use super::kernel::{self, BAR2_LEN, CQ_LEN, CQ_REGION, PE_WINDOW, node};
 use super::link::Link;
 use crate::arch::rngd::{self, DOORBELLS, PES};
@@ -13,6 +14,9 @@ use std::os::fd::{AsRawFd, RawFd};
 
 /// One cluster's PEs, reserved through their node until it closes, which stops them.
 pub(crate) struct Cluster {
+    /// The page `furiosa-smi` reads this process's device memory from, when the driver offers it.
+    /// Unmapped first, since a mapping keeps the reservation open.
+    usage: Option<usage::Page>,
     reservation: File,
 }
 
@@ -47,7 +51,7 @@ impl Cluster {
             kind: kernel::WINDOW_DRAM,
             pes: pes.mask(),
             base: rngd::DEVICE_MEMORY.start + rngd::DRAM_FIRMWARE,
-            size: rngd::DRAM,
+            size: kernel::dram_size(chip)?,
         };
         // SAFETY: the request reads `window` and writes back only its own result.
         unsafe { kernel::set_window(mgmt.as_raw_fd(), &mut window) }
@@ -68,13 +72,32 @@ impl Cluster {
                 "{why}; the driver must offer the completion-queue mapping (NPU_PE_MMAP_REGION_CQ)"
             ))
         })?;
+        let usage = usage::Page::new(&cluster_file)
+            .inspect_err(|why| log::warn!("npu{chip} {}: furiosa-smi sees no memory use: {why}", pes.node()))
+            .ok();
         let link = Link::new(bar2, page, pes.queue(rank))?;
-        Ok((Self::new(cluster_file), link))
+        let cluster = Self {
+            usage,
+            reservation: cluster_file,
+        };
+        Ok((cluster, link))
     }
 
-    /// The cluster whose PEs the node `reservation` holds.
+    /// The cluster whose PEs the node `reservation` holds, with no usage page.
+    #[cfg(test)]
     pub(crate) fn new(reservation: File) -> Self {
-        Self { reservation }
+        Self {
+            usage: None,
+            reservation,
+        }
+    }
+
+    /// Writes `usage` to the cluster's page, if the driver offered one. Callers hold the mailboxes
+    /// lock, so only one writer updates the page at a time.
+    pub(crate) fn report(&self, usage: &kernel::Usage) {
+        if let Some(page) = &self.usage {
+            page.write(usage);
+        }
     }
 
     /// Registers the dma-buf `fd` for the cluster's firmware PDMA `channels` until this PE

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use furiosa_opt_ipc::{Profile, Records};
 
 use crate::memory::Kind;
-use crate::{Access, Buffer, BufferSlice, Device, Error, Result};
+use crate::{Buffer, Device, Error, Result};
 
 mod argument;
 mod completion;
@@ -41,7 +41,8 @@ impl Function {
     ///
     /// # Safety
     /// Binding must declare every caller-memory access with its mode; memory reached through an
-    /// operand's contents must be declared through `launch_holding`.
+    /// operand's contents must be declared as [`Argument::Hold`], which `bind` hands to
+    /// [`Arguments::hold`].
     /// Device code must stay within those regions; writes to compiler storage need their own ordering proof.
     pub async unsafe fn load<F: Epilogue>(
         device: &Arc<Device>,
@@ -65,8 +66,8 @@ impl Function {
         let slots = Slots::<F>::new(device, capacity)?;
         device.launches.push(slots.clone());
         Ok(Self {
-            launch: Box::new(move |args, held, ordered| {
-                slots.launch(&executable, held, |arguments| {
+            launch: Box::new(move |args, ordered| {
+                slots.launch(&executable, |arguments| {
                     arguments.set_owner(if ordered {
                         executable.device.allocator.owner()?
                     } else {
@@ -82,25 +83,21 @@ impl Function {
     /// Allows overlapping caller memory between distinct ordered launches on this device.
     ///
     /// # Safety
-    /// Every chip must finish caller-memory accesses before its first cluster answers, including
-    /// indirect and host DMA. Peer-shared memory stays exclusive; generic tasks must not opt in.
+    /// Every caller-memory access must finish before a conflicting access from a later ordered
+    /// launch can begin, including indirect, host, and peer DMA. The executable must enforce
+    /// this ordering across clusters and chips; admission treats every device memory kind alike.
+    /// Generic tasks must not opt in.
     pub unsafe fn ordered(self) -> Self {
         Self { ordered: true, ..self }
     }
 
     /// Publishes before returning; dropping the observer does not cancel execution.
     pub fn launch<'a>(&self, args: impl Supply<'a>) -> Result<Launch> {
-        self.launch_holding(args, &[])
-    }
-
-    /// Also holds memory reached through operand contents until hardware completion.
-    /// Each region must belong to this device and cover every chip; dropping the observer releases nothing.
-    pub fn launch_holding<'a>(&self, args: impl Supply<'a>, held: &[(BufferSlice<'a>, Access)]) -> Result<Launch> {
         let mut args = Some(args);
         let mut supplied = |bind: &mut dyn FnMut(Argument<'a>) -> Result<()>| {
             args.take().expect("a launch binds its arguments once").supply(bind)
         };
-        (self.launch)(&mut supplied, held, self.ordered)
+        (self.launch)(&mut supplied, self.ordered)
     }
 }
 
@@ -135,7 +132,8 @@ impl<'a, F: FnOnce(&mut dyn FnMut(Argument<'a>) -> Result<()>) -> Result<()>> Su
     }
 }
 
-/// One launch's arguments for a binder: called once, it hands each to its callback in operand order.
+/// One launch's arguments for a binder: called once, it hands each to its callback in argument
+/// order. The binder hands each [`Argument::Hold`] to [`Arguments::hold`] and binds the rest.
 pub type Supplied<'s, 'a> = dyn FnMut(&mut dyn FnMut(Argument<'a>) -> Result<()>) -> Result<()> + 's;
 
 /// One submitted launch of a [`Function`], resolving to the outcome of its hardware and epilogue.
@@ -197,8 +195,7 @@ pub(crate) struct Executable {
     pub(crate) sram_end: usize,
 }
 
-type Callable =
-    dyn for<'a> Fn(&mut Supplied<'_, 'a>, &[(BufferSlice<'a>, Access)], bool) -> Result<Launch> + Send + Sync;
+type Callable = dyn for<'a> Fn(&mut Supplied<'_, 'a>, bool) -> Result<Launch> + Send + Sync;
 
 /// How long a poll waits for a launch to finish before it returns `Pending`: a launch finishing
 /// sooner is seen without a wake-up round trip through the executor.

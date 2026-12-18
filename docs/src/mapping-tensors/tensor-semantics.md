@@ -1,6 +1,6 @@
 # Tensor Semantics
 
-Tensors reside in HBM, on-chip DM, or the pipeline stream, and operations transform them.
+Tensors reside in DRAM, on-chip DM, or the pipeline stream, and operations transform them.
 This chapter defines their mathematical meaning: what it means for a tensor variable to *hold* a mathematical tensor, and what it means for an operation to *specify* a mathematical function.
 These definitions enable tensor-level reasoning about vISA programs: a function is correct when its output holds the right mathematical tensor, regardless of which mapping or memory tier is used.
 
@@ -14,7 +14,7 @@ It holds tensor \\(T\\) when:
 - for every buffer index `i` where `E::map(i) = Cell::Index(ti)`,
 - the `i`-th element stores the value of \\(T\\) at `ti`.
 
-`HbmTensor<D, Chip, Element>` extends this by splitting the single mapping into two: `Chip` maps chip indices to partial tensor indices, and `Element` maps per-chip element indices to the remaining partial indices, with each covering a disjoint subset of axes so their sum recovers the full tensor index.
+`DramTensor<D, Chip, Element>` extends this by splitting the single mapping into two: `Chip` maps chip indices to partial tensor indices, and `Element` maps per-chip element indices to the remaining partial indices, with each covering a disjoint subset of axes so their sum recovers the full tensor index.
 It holds \\(T\\) when:
 - for every chip index `i` and element index `j` where `Chip::map(i) = Cell::Index(ti)` and `Element::map(j) = Cell::Index(tj)`,
 - the `i`-th chip's `j`-th element stores \\(T\\) at the index `ti + tj`.
@@ -66,9 +66,9 @@ axes![A = 8, B = 512];
 // This signature specifies the mathematical contract; the engine pipeline
 // implementation is shown in the Computing Tensors chapter.
 fn elementwise_add(
-    lhs: &HbmTensor<bf16, m![A], m![B]>,
-    rhs: &HbmTensor<bf16, m![A], m![B]>,
-) -> HbmTensor<bf16, m![A], m![B]> {
+    lhs: &DramTensor<bf16, m![A], m![B]>,
+    rhs: &DramTensor<bf16, m![A], m![B]>,
+) -> DramTensor<bf16, m![A], m![B]> {
     // The implementation is intentionally omitted; this example states only
     // the function's tensor-level contract.
 }
@@ -78,7 +78,7 @@ fn elementwise_add(
 A *mathematical tensor move* specifies \\(f(T) = T\\): the output holds the same mathematical tensor as the input, regardless of representation.
 `.to_dm()` is a mathematical tensor move.
 The `.to_dm()` method, for instance, specifies \\(f(T) = T\\) in that:
-- if `hbm` holds \\(T\\),
+- if `dram` holds \\(T\\),
 - the return value holds \\(T\\).
 
 ```rust
@@ -86,10 +86,10 @@ The `.to_dm()` method, for instance, specifies \\(f(T) = T\\) in that:
 # use furiosa_opt_std::prelude::*;
 axes![A = 8, B = 512];
 
-fn hbm_to_dm(
+fn dram_to_dm(
     device: &mut Device,
-    hbm: &HbmTensor<bf16, m![A], m![B]>,
+    dram: &DramTensor<bf16, m![A], m![B]>,
 ) -> DmTensor<bf16, m![A], m![1], m![B / 2], m![B % 2]> {
-    hbm.to_dm(&mut device.tdma)
+    dram.to_dm(&mut device.tdma)
 }
 ```

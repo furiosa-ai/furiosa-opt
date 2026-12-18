@@ -10,7 +10,7 @@ pub(crate) use bind::launch_memory;
 pub use bind::{Access, Bind, DeviceOutput, DeviceSend};
 pub(crate) use buffer::Region;
 pub use buffer::{
-    Chips, HbmBuffer, HbmBufferSlice, HbmBufferSliceMut, HostBuffer, HostBufferSlice, HostBufferSliceMut, Memory,
+    Chips, DramBuffer, DramBufferSlice, DramBufferSliceMut, HostBuffer, HostBufferSlice, HostBufferSliceMut, Memory,
 };
 pub use launch::{
     Issued, Kernel, Launch, Launched, Loadable, Prepared, Prepend, Returned, Returns, Submitted, Work, launch,
@@ -114,6 +114,24 @@ impl Device {
 }
 
 impl<B: Backend> Device<B> {
+    /// Number of chips in the device's opened placement.
+    pub fn num_chip(&self) -> usize {
+        usize::from(B::topology(self.tdma.device()).chips)
+    }
+
+    /// Number of clusters per chip in the device's opened placement.
+    pub fn num_cluster(&self) -> usize {
+        let topology = B::topology(self.tdma.device());
+        let num_chip = usize::from(topology.chips);
+        let clusters = topology.clusters();
+        assert_eq!(
+            clusters % num_chip,
+            0,
+            "a device's {clusters} clusters must divide evenly over its {num_chip} chips",
+        );
+        clusters / num_chip
+    }
+
     /// Prepares a launch of `function` on this device, with `args` as the parameters after it:
     /// `device.launch(f, (&a, &b))` is `launch(f, (&mut device, &a, &b))`.
     pub fn launch<'c, F, Args>(&'c mut self, function: F, args: Args) -> Prepared<Launch<F, Args::Output>>
@@ -245,11 +263,11 @@ mod tests {
         let mut context = Device::new(Topology { chips: 1, pes: 8 }).expect("CPU context");
         let values = vec![3, 1, 4, 1];
 
-        let hbm = HostTensor::<i32, m![A]>::from_vec(values.clone())
-            .to_hbm::<m![1], m![A]>(&mut context.pdma)
+        let dram = HostTensor::<i32, m![A]>::from_vec(values.clone())
+            .to_dram::<m![1], m![A]>(&mut context.pdma)
             .await
             .unwrap();
-        let host = hbm.to_host::<m![A]>(&mut context.pdma).await.unwrap();
+        let host = dram.to_host::<m![A]>(&mut context.pdma).await.unwrap();
 
         assert_eq!(host.into_vec(), values);
     }

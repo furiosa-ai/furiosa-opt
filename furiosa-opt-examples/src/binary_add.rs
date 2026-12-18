@@ -11,19 +11,19 @@ type Cluster = m![1 # 2];
 /// Add two tensors element-wise using interleaved ALC vector engine.
 ///
 /// This function performs element-wise addition of two tensors of shape [A=2048].
-/// Data flow: Host -> HBM -> DM with layout Chip: m![1], Cluster: m![1#2],
+/// Data flow: Host -> DRAM -> DM with layout Chip: m![1], Cluster: m![1#2],
 /// Slice: [A/8], Element: [A%8]
 fn binary_add_kernel(
     device: &mut Device,
-    lhs: HbmTensorView<'_, i8, Chip, m![A]>,
-    rhs: HbmTensorView<'_, i8, Chip, m![A]>,
+    lhs: DramTensorView<'_, i8, Chip, m![A]>,
+    rhs: DramTensorView<'_, i8, Chip, m![A]>,
     out: DmTensorViewMut<'_, i32, Chip, Cluster, m![A / 8], m![A % 8]>,
 ) {
-    // Load lhs from HBM to DM with the desired layout
+    // Load lhs from DRAM to DM with the desired layout
     // Slice: [A/8], Element: [A%8]
     let lhs = lhs.to_dm::<Cluster, m![A / 8], m![A % 8]>(&mut device.tdma);
 
-    // Load rhs from HBM to DM with the desired layout
+    // Load rhs from DRAM to DM with the desired layout
     // Slice: [A/8], Element: [A%8]
     let rhs = rhs.to_dm::<Cluster, m![A / 8], m![A % 8]>(&mut device.tdma);
 
@@ -51,9 +51,9 @@ fn binary_add_kernel(
 #[device(chip = 1)]
 pub fn binary_add_2048(
     device: &mut Device,
-    lhs: &HbmTensor<i8, m![1], m![A]>,
-    rhs: &HbmTensor<i8, m![1], m![A]>,
-) -> HbmTensor<i32, m![1], m![A]> {
+    lhs: &DramTensor<i8, m![1], m![A]>,
+    rhs: &DramTensor<i8, m![1], m![A]>,
+) -> DramTensor<i32, m![1], m![A]> {
     // Allocate DM tensor for output with layout:
     // Chip: m![1], Cluster: m![1#2], Slice: [A/8], Element: [A%8]
     type ResultDmTensor = DmTensor<i32, Chip, Cluster, m![A / 8], m![A % 8]>;
@@ -62,6 +62,6 @@ pub fn binary_add_2048(
     // Perform binary addition in DM
     binary_add_kernel(device, lhs.view(), rhs.view(), result.view_mut());
 
-    // Write result back to HBM
-    result.to_hbm(&mut device.tdma)
+    // Write result back to DRAM
+    result.to_dram(&mut device.tdma)
 }

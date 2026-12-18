@@ -9,9 +9,9 @@ async fn main() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let a = HostTensor::<bf16, m![I, K]>::rand(&mut rng);
     let b = HostTensor::<bf16, m![J, K]>::rand(&mut rng);
-    let a_hbm = a.to_hbm(&mut device.pdma).await?;
-    let b_hbm = b.to_hbm(&mut device.pdma).await?;
-    let _out_hbm = launch(gemm_kernel, (&mut device, &a_hbm, &b_hbm)).await?;
+    let a_dram = a.to_dram(&mut device.pdma).await?;
+    let b_dram = b.to_dram(&mut device.pdma).await?;
+    let _out_dram = launch(gemm_kernel, (&mut device, &a_dram, &b_dram)).await?;
     println!("GEMM: kernel ran");
 
     Ok(())
@@ -29,8 +29,8 @@ mod tests {
         let a = HostTensor::<bf16, m![I, K]>::rand(&mut rng);
         let b = HostTensor::<bf16, m![J, K]>::rand(&mut rng);
 
-        let a_hbm = a.to_hbm(&mut device.pdma).await?;
-        let b_hbm = b.to_hbm(&mut device.pdma).await?;
+        let a_dram = a.to_dram(&mut device.pdma).await?;
+        let b_dram = b.to_dram(&mut device.pdma).await?;
 
         // Reference: C[i, j] = sum_k A[i, k] * B[j, k] in f32, rounded to bf16.
         let a_buf: Vec<bf16> = a.into_vec();
@@ -49,9 +49,9 @@ mod tests {
             })
             .collect();
 
-        let out_hbm = launch(gemm_kernel, (&mut device, &a_hbm, &b_hbm)).await?;
+        let out_dram = launch(gemm_kernel, (&mut device, &a_dram, &b_dram)).await?;
 
-        let actual: Vec<bf16> = out_hbm.to_host::<m![I, J]>(&mut device.pdma).await?.into_vec();
+        let actual: Vec<bf16> = out_dram.to_host::<m![I, J]>(&mut device.pdma).await?.into_vec();
         for (idx, (&e, &av)) in expected.iter().zip(&actual).enumerate() {
             let diff = (f32::from(av) - f32::from(e)).abs();
             let tol = (0.05 * f32::from(e).abs()).max(1.0);

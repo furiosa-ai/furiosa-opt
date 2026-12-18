@@ -10,10 +10,10 @@ pub(crate) fn apply_rope(
     device: &mut Device,
     q: &DmTensor<bf16, Chip, Cluster, SliceN32, m![G, D]>,
     k: &DmTensor<bf16, Chip, Cluster, SliceN32, m![D]>,
-    kv_offset: &HbmTensor<i32, Chip, m![1]>,
-    cos: &HbmTensor<bf16, Chip, m![D]>,
-    sin: &HbmTensor<bf16, Chip, m![D]>,
-    k_cache: &mut HbmTensor<bf16, Chip, m![T, N, D]>,
+    kv_offset: &DramTensor<i32, Chip, m![1]>,
+    cos: &DramTensor<bf16, Chip, m![D]>,
+    sin: &DramTensor<bf16, Chip, m![D]>,
+    k_cache: &mut DramTensor<bf16, Chip, m![T, N, D]>,
 ) -> DmTensor<bf16, Chip, Cluster, SliceN32, m![G, D]> {
     let cos: DmTensor<bf16, Chip, Cluster, SliceN32, m![D]> = cos.to_dm(&mut device.tdma);
     let sin: DmTensor<bf16, Chip, Cluster, SliceN32, m![D]> = sin.to_dm(&mut device.tdma);
@@ -85,7 +85,7 @@ pub(crate) fn apply_rope(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![G, D / 4], m![D % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &cos_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), cos_vrf.view())
         .vector_widen_concat::<m![G, D / 8], m![D % 8]>()
         .vector_final()
         .commit_trim::<m![D % 8]>()
@@ -100,7 +100,7 @@ pub(crate) fn apply_rope(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![G, D / 4], m![D % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul1), &sin_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul1), sin_vrf.view())
         .vector_widen_concat::<m![G, D / 8], m![D % 8]>()
         .vector_final()
         .commit_trim::<m![D % 8]>()
@@ -120,9 +120,9 @@ pub(crate) fn apply_rope(
         .collect::<m![G, D / 8], m![D % 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_clip(ClipBinaryOpF32::Add, &tsq_vrf)
+        .vector_clip(ClipBinaryOpF32::Add, tsq_vrf.view())
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit();
 
@@ -135,7 +135,7 @@ pub(crate) fn apply_rope(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![D / 4], m![D % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), &cos_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul0), cos_vrf.view())
         .vector_widen_concat::<m![D / 8], m![D % 8]>()
         .vector_final()
         .commit_trim::<m![D % 8]>()
@@ -150,7 +150,7 @@ pub(crate) fn apply_rope(
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
         .vector_narrow_split::<m![D / 4], m![D % 4]>()
-        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul1), &sin_vrf)
+        .vector_fp_binary(FpBinaryOp::MulF(FpMulAlu::Mul1), sin_vrf.view())
         .vector_widen_concat::<m![D / 8], m![D % 8]>()
         .vector_final()
         .commit_trim::<m![D % 8]>()
@@ -170,16 +170,15 @@ pub(crate) fn apply_rope(
         .collect::<m![D / 8], m![D % 8]>()
         .vector_init()
         .vector_intra_slice_tag(TagMode::Zero)
-        .vector_clip(ClipBinaryOpF32::Add, &tsk_vrf)
+        .vector_clip(ClipBinaryOpF32::Add, tsk_vrf.view())
+        .vector_cast::<bf16, m![D % 8 # 16]>()
         .vector_final()
-        .cast::<bf16, m![D % 8 # 16]>()
         .commit_trim::<m![D % 8]>()
         .commit();
 
     k_cache
-        .view_mut()
         .scatter::<m![T], m![N, 1 # 32, D]>()
-        .by_byte_offsets::<m![1]>(kv_offset.view())
+        .by_dram_byte_offsets::<m![1]>(kv_offset.view())
         .from_dm(&mut device.tdma, result_k);
 
     result_q

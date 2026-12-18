@@ -23,7 +23,7 @@ fn rows(count: usize) -> Vec<bf16> {
 async fn test_tutorial_shape_reads_the_requested_chunk() -> eyre::Result<()> {
     let mut device = Device::new(padded_axis_chunk_read.topology())?;
     let input = HostTensor::<bf16, Chunked>::from_vec(rows(24))
-        .to_hbm::<Chip, Chunked>(&mut device.pdma)
+        .to_dram::<Chip, Chunked>(&mut device.pdma)
         .await?;
 
     let output = launch(padded_axis_chunk_read, (&mut device, &input)).await?;
@@ -38,7 +38,7 @@ async fn test_tutorial_shape_reads_the_requested_chunk() -> eyre::Result<()> {
 async fn test_padded_symbol_chunk_copy_keeps_each_chunk() -> eyre::Result<()> {
     let mut device = Device::new(padded_symbol_chunk_copy.topology())?;
     let input = HostTensor::<bf16, ChunkedPadded>::from_vec(rows(24))
-        .to_hbm::<Chip, ChunkedPadded>(&mut device.pdma)
+        .to_dram::<Chip, ChunkedPadded>(&mut device.pdma)
         .await?;
 
     let output = launch(padded_symbol_chunk_copy, (&mut device, &input)).await?;
@@ -89,7 +89,7 @@ fn test_wide_padding_has_a_chunk_with_no_live_rows() {
 async fn test_divisible_padding_reads_the_requested_chunk() -> eyre::Result<()> {
     let mut device = Device::new(divisible_chunk_read.topology())?;
     let input = HostTensor::<bf16, ChunkedDivisible>::from_vec(rows(PADDED_CHUNKS * CHUNK))
-        .to_hbm::<Chip, ChunkedDivisible>(&mut device.pdma)
+        .to_dram::<Chip, ChunkedDivisible>(&mut device.pdma)
         .await?;
 
     let output = launch(divisible_chunk_read, (&mut device, &input)).await?;
@@ -107,7 +107,7 @@ async fn test_divisible_padding_reads_the_requested_chunk() -> eyre::Result<()> 
 async fn test_plain_chunk_read_reads_the_requested_chunk() -> eyre::Result<()> {
     let mut device = Device::new(plain_chunk_read.topology())?;
     let input = HostTensor::<bf16, ChunkedPlain>::from_vec(rows(Plain::SIZE))
-        .to_hbm::<Chip, ChunkedPlain>(&mut device.pdma)
+        .to_dram::<Chip, ChunkedPlain>(&mut device.pdma)
         .await?;
 
     let output = launch(plain_chunk_read, (&mut device, &input)).await?;

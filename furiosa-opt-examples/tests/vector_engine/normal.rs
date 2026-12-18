@@ -21,11 +21,11 @@ async fn test_ve_elementwise_fxp_const() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_fxp_const, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_fxp_const, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: output = input + 100
     let expected = input.into_inner().map(|x| x.wrapping_add(100));
@@ -42,11 +42,11 @@ async fn test_ve_elementwise_full_pipeline() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_full_pipeline, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_full_pipeline, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: output = clamp(((input + 100) as f32 * 2.5) as i32, 0, 1000)
     let expected = input.into_inner().map(|x| {
@@ -66,11 +66,11 @@ async fn test_ve_elementwise_stash_f32() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_stash_f32, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_stash_f32, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: output = max(input * 2.0, input)
     let expected = input.into_inner().map(|x| f32::max(x * 2.0, x));
@@ -87,11 +87,11 @@ async fn test_ve_elementwise_stash_i32() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_stash_i32, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_stash_i32, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: output = max(input * 2, input)
     let expected = input.into_inner().map(|x| i32::max(x.wrapping_mul(2), x));
@@ -108,11 +108,11 @@ async fn test_ve_stash_fxp_fxp() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_stash_fxp_fxp, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_stash_fxp_fxp, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: output = max(input * 2, input)
     let expected = input.into_inner().map(|x| i32::max(x.wrapping_mul(2), x));
@@ -152,11 +152,11 @@ async fn test_ve_elementwise_reinterpret_abs_f32() -> eyre::Result<()> {
     let mut device = Device::new(ve_elementwise_reinterpret_abs_f32.topology())?;
 
     let input = HostTensor::<f32, m![A]>::from_vec(cycled(&REINTERPRET_CORNERS));
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_reinterpret_abs_f32, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_reinterpret_abs_f32, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Clearing the sign bit is `abs`, reached here without a float ALU. Compared bitwise, so `-0.0`
     // reaching the output would fail rather than compare equal to `0.0`.
@@ -172,11 +172,11 @@ async fn test_ve_elementwise_reinterpret_chain_f32() -> eyre::Result<()> {
     let mut device = Device::new(ve_elementwise_reinterpret_chain_f32.topology())?;
 
     let input = HostTensor::<f32, m![A]>::from_vec(cycled(&REINTERPRET_CORNERS));
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_reinterpret_chain_f32, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_reinterpret_chain_f32, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     assert_f32_bits_eq(&cycled(&REINTERPRET_CHAIN_EXPECTED), &result.into_vec());
 
@@ -190,11 +190,11 @@ async fn test_ve_stash_after_reinterpret_f32() -> eyre::Result<()> {
     let mut device = Device::new(ve_stash_after_reinterpret_f32.topology())?;
 
     let input = HostTensor::<f32, m![A]>::from_vec(cycled(&REINTERPRET_CORNERS));
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_stash_after_reinterpret_f32, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_stash_after_reinterpret_f32, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     let expected = input.into_inner().map(|x| 2.0 * f32::abs(x));
 
@@ -212,10 +212,10 @@ async fn test_ve_stash_after_widen_f32() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_stash_after_widen_f32, (&mut device, &input_hbm)).await?;
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let out_dram = launch(ve_stash_after_widen_f32, (&mut device, &input_dram)).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: output = 2 * max(input * 2, 0)
     let expected = input.into_inner().map(|x| 2.0 * f32::max(x * 2.0, 0.0));
@@ -232,11 +232,11 @@ async fn test_ve_elementwise_logic() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<i32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_logic, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_logic, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: output = (input & 0xFF) | 0x100
     let expected = input.into_inner().map(|x| (x & 0xFF) | 0x100);
@@ -255,12 +255,12 @@ async fn test_ve_elementwise_vrf() -> eyre::Result<()> {
     let lhs = HostTensor::<i32, m![A, B]>::rand(&mut rng);
     let rhs = HostTensor::<i32, m![B]>::rand(&mut rng);
 
-    let lhs_hbm = lhs.to_hbm(&mut device.pdma).await?;
-    let rhs_hbm = rhs.to_hbm(&mut device.pdma).await?;
+    let lhs_dram = lhs.to_dram(&mut device.pdma).await?;
+    let rhs_dram = rhs.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_vrf, (&mut device, &lhs_hbm, &rhs_hbm)).await?;
+    let out_dram = launch(ve_elementwise_vrf, (&mut device, &lhs_dram, &rhs_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A, B]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A, B]>(&mut device.pdma).await?;
 
     // Verify: output = lhs + rhs (broadcasted)
     let expected = lhs
@@ -281,17 +281,17 @@ async fn test_ve_elementwise_multi_vrf() -> eyre::Result<()> {
     let vrf1 = HostTensor::<i32, m![B]>::rand(&mut rng);
     let vrf2 = HostTensor::<i32, m![B]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
-    let vrf1_hbm = vrf1.to_hbm(&mut device.pdma).await?;
-    let vrf2_hbm = vrf2.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
+    let vrf1_dram = vrf1.to_dram(&mut device.pdma).await?;
+    let vrf2_dram = vrf2.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(
+    let out_dram = launch(
         ve_elementwise_multi_vrf,
-        (&mut device, &input_hbm, &vrf1_hbm, &vrf2_hbm),
+        (&mut device, &input_dram, &vrf1_dram, &vrf2_dram),
     )
     .await?;
 
-    let result = out_hbm.to_host::<m![A, B]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A, B]>(&mut device.pdma).await?;
 
     // Verify: output = ((input + vrf1) * vrf2) + vrf1 (broadcasted)
     let vrf1_inner = vrf1.into_inner();
@@ -316,11 +316,11 @@ async fn test_ve_vrf_read_many_f32() {
     let input = HostTensor::<f32, m![A]>::from_vec((0..<m![A]>::SIZE).map(|i| ((i % 31) as f32 - 15.0) / 8.0));
     let vrf1 = HostTensor::<f32, m![A]>::from_vec((0..<m![A]>::SIZE).map(|i| ((i % 13) as f32 + 1.0) / 4.0));
     let vrf2 = HostTensor::<f32, m![A]>::from_vec((0..<m![A]>::SIZE).map(|i| -((i % 17) as f32 + 2.0) / 8.0));
-    let input_hbm = input.to_hbm(&mut device.pdma).await.unwrap();
-    let vrf1_hbm = vrf1.to_hbm(&mut device.pdma).await.unwrap();
-    let vrf2_hbm = vrf2.to_hbm(&mut device.pdma).await.unwrap();
+    let input_dram = input.to_dram(&mut device.pdma).await.unwrap();
+    let vrf1_dram = vrf1.to_dram(&mut device.pdma).await.unwrap();
+    let vrf2_dram = vrf2.to_dram(&mut device.pdma).await.unwrap();
 
-    let output = launch(ve_vrf_read_many_f32, (&mut device, &input_hbm, &vrf1_hbm, &vrf2_hbm))
+    let output = launch(ve_vrf_read_many_f32, (&mut device, &input_dram, &vrf1_dram, &vrf2_dram))
         .await
         .unwrap();
     let actual = output.to_host::<m![A]>(&mut device.pdma).await.unwrap().into_vec();
@@ -345,12 +345,12 @@ async fn test_ve_main_fetch_to_vrf() -> eyre::Result<()> {
     let input = HostTensor::<i32, m![A, P]>::from_vec(input_values);
     let seed = HostTensor::<i32, m![A, P]>::from_vec(seed_values);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
-    let seed_hbm = seed.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
+    let seed_dram = seed.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_main_fetch_to_vrf, (&mut device, &input_hbm, &seed_hbm)).await?;
+    let out_dram = launch(ve_main_fetch_to_vrf, (&mut device, &input_dram, &seed_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A, P]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A, P]>(&mut device.pdma).await?;
 
     let expected = input
         .into_inner()
@@ -367,11 +367,11 @@ async fn test_ve_sub_empty_pass_to_sram() -> eyre::Result<()> {
 
     let input = HostTensor::<i32, m![A, P]>::from_vec((1..=<m![A, P]>::SIZE).map(|value| value as i32));
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_sub_empty_pass_to_sram, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_sub_empty_pass_to_sram, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A, P]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A, P]>(&mut device.pdma).await?;
 
     let expected = input.into_inner();
 
@@ -386,11 +386,11 @@ async fn test_ve_sub_tile_fetch() -> eyre::Result<()> {
 
     let input = HostTensor::<i32, m![B, R16]>::from_vec((1..=<m![B, R16]>::SIZE).map(|value| value as i32));
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_sub_tile_fetch, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_sub_tile_fetch, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![B, R16 = 8]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![B, R16 = 8]>(&mut device.pdma).await?;
 
     let expected: Vec<i32> = input
         .into_vec()
@@ -414,11 +414,11 @@ async fn test_ve_elementwise_ternary() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_ternary, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_ternary, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: FmaF = input * 2.0 + 3.0
     let expected = input.into_inner().map(|x| x.mul_add(2.0, 3.0));
@@ -435,11 +435,11 @@ async fn test_ve_elementwise_ternary_stash() -> eyre::Result<()> {
     let mut rng = SmallRng::seed_from_u64(42);
     let input = HostTensor::<f32, m![A]>::rand(&mut rng);
 
-    let input_hbm = input.to_hbm(&mut device.pdma).await?;
+    let input_dram = input.to_dram(&mut device.pdma).await?;
 
-    let out_hbm = launch(ve_elementwise_ternary_stash, (&mut device, &input_hbm)).await?;
+    let out_dram = launch(ve_elementwise_ternary_stash, (&mut device, &input_dram)).await?;
 
-    let result = out_hbm.to_host::<m![A]>(&mut device.pdma).await?;
+    let result = out_dram.to_host::<m![A]>(&mut device.pdma).await?;
 
     // Verify: FmaF with stash = input * input + 1.0 = input^2 + 1.0
     let expected = input.into_inner().map(|x| x.mul_add(x, 1.0));
@@ -456,13 +456,13 @@ async fn test_ve_contract_to_vrf() -> eyre::Result<()> {
     let mut device = Device::new(ve_contract_to_vrf.topology())?;
 
     let act = HostTensor::<f8e4m3, m![W]>::from_vec(vec![f8e4m3::from_f32(1.0); <m![W]>::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let weight = HostTensor::<f8e4m3, m![P, W]>::from_vec(vec![f8e4m3::from_f32(1.0); <m![P, W]>::SIZE])
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
     let scale = HostTensor::<f32, m![P]>::from_vec((0..<m![P]>::SIZE).map(|p| p as f32).collect::<Vec<_>>())
-        .to_hbm(&mut device.pdma)
+        .to_dram(&mut device.pdma)
         .await?;
 
     let out = launch(ve_contract_to_vrf, (&mut device, &act, &weight, &scale)).await?;

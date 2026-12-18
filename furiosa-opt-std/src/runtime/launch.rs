@@ -95,12 +95,12 @@ pub trait Loadable<Args: DeviceSend>: DeviceFn<Args> + Copy {
 /// axes![A = 8, B = 16];
 ///
 /// #[device(chip = 1)]
-/// fn forward<X: AxisName>(device: &mut Device, model: &HbmTensor<f32, m![1], m![X]>) {}
+/// fn forward<X: AxisName>(device: &mut Device, model: &DramTensor<f32, m![1], m![X]>) {}
 ///
 /// fn main() -> Result<(), Error> {
 ///     let mut device = Device::new(forward.topology())?;
-///     let kernel = Loadable::<(&mut Device, &HbmTensor<f32, m![1], m![A]>)>::load(forward, &device)?;
-///     let other = HbmTensor::<f32, m![1], m![B]>::alloc(&device)?;
+///     let kernel = Loadable::<(&mut Device, &DramTensor<f32, m![1], m![A]>)>::load(forward, &device)?;
+///     let other = DramTensor::<f32, m![1], m![B]>::alloc(&device)?;
 ///     let _ = device.launch(kernel, (&other,));
 ///     Ok(())
 /// }

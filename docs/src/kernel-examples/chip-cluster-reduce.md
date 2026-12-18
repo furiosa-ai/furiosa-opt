@@ -60,7 +60,7 @@ A self-to-self chip route emits no inter-chip send or receive.
 | Cluster AllReduce | 1 `cluster_swap().to_dm()` chain | 1 `ClusterSync` protocol |
 
 These counts describe the explicit redistribution calls in the examples.
-HBM transfers and local Vector Engine work have their own dependencies but do not add chip or cluster redistribution syncs.
+DRAM transfers and local Vector Engine work have their own dependencies but do not add chip or cluster redistribution syncs.
 
 ## Chip Examples
 

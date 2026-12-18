@@ -10,7 +10,7 @@ use super::tensor::Tensor;
 use super::tensor::memory::DmTensorView;
 use super::tensor::tu::BeginTensor;
 use crate::backend::{Backend, Runtime};
-use crate::runtime::{HbmBufferSlice, HbmBufferSliceMut, HostBuffer};
+use crate::runtime::{DramBufferSlice, DramBufferSliceMut, HostBuffer};
 
 /// Tensor units.
 #[derive(Debug, PartialEq, Eq, ConstParamTy)]
@@ -64,14 +64,14 @@ impl<const DMA: Dma, B: Runtime> DmaContext<DMA, B> {
 }
 
 impl<const DMA: Dma, B: Backend> DmaContext<DMA, B> {
-    pub(crate) fn load<D: Scalar>(&self, memory: HbmBufferSlice<'_, B>) -> B::Storage<D> {
-        let mut host = HostBuffer::from_vec(vec![0; memory.region.host_len()]);
-        now(B::read(&self.device, memory, (&mut host).into()))
+    pub(crate) fn load<D: Scalar>(&self, memory: DramBufferSlice<'_, B>) -> B::Storage<D> {
+        let mut host = HostBuffer::from(vec![0; memory.region.host_len()]);
+        now(B::read(&self.device, vec![(memory, (&mut host).into())]))
             .expect("device-body DMA reads admitted memory into an equally sized host buffer");
         host.into()
     }
 
-    pub(crate) fn store<D: Scalar>(&self, memory: HbmBufferSliceMut<'_, B>, value: &B::Storage<D>) {
+    pub(crate) fn store<D: Scalar>(&self, memory: DramBufferSliceMut<'_, B>, value: &B::Storage<D>) {
         let host: HostBuffer = value.clone().into();
         now(B::write(&self.device, vec![((&host).into(), memory)]))
             .expect("device-body DMA writes an equally sized value into admitted memory");
@@ -126,17 +126,17 @@ impl<const T: Tu> TuContext<{ T }> {
 #[cfg(test)]
 mod tests {
     use crate::backend::{Cpu, internal::Backend};
-    use crate::runtime::{Device, HbmBuffer, HostBuffer, Topology};
+    use crate::runtime::{Device, DramBuffer, HostBuffer, Topology};
     use crate::scalar::i4;
 
     /// Device-body DMA preserves packed bytes across chips and aliased subranges.
     #[test]
     fn transfers_packed_aliases() {
         let device = Device::<Cpu>::new(Topology { chips: 2, pes: 8 }).unwrap();
-        let buffer = HbmBuffer::alloc(&device, 4).unwrap();
+        let buffer = DramBuffer::alloc(&device, 4).unwrap();
         let mut alias = buffer.alias(1..3).unwrap();
         let bytes = vec![0x18, 0x7f, 0x20, 0x96];
-        let value = <<Cpu as Backend>::Storage<i4>>::from(HostBuffer::from_vec(bytes.clone()));
+        let value = <<Cpu as Backend>::Storage<i4>>::from(HostBuffer::from(bytes.clone()));
 
         device.tdma.store(alias.slice_mut(.., ..).unwrap(), &value);
         let loaded = device.tdma.load::<i4>(buffer.slice(.., 1..3).unwrap());

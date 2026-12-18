@@ -8,7 +8,7 @@
 //! requires each output packet to be exactly one 32-byte flit (16 bf16
 //! elements), so a two-way split needs at least 16 + 16.
 //!
-//! The kernel RETURNS the result as a fresh HBM tensor rather than writing a
+//! The kernel RETURNS the result as a fresh DRAM tensor rather than writing a
 //! `&mut` output, because the LIR interpreter (the test value oracle) does not
 //! support a kernel whose only result is a single `&mut` output.
 
@@ -21,7 +21,7 @@ type Cluster = m![1 # 2];
 type Slice = m![1 # 256];
 
 /// Swaps the two `X`-halves of `[A, X]` via two separate `commit_view()` writes
-/// into one fresh scratch `DmTensor`, then returns the scratch as HBM.
+/// into one fresh scratch `DmTensor`, then returns the scratch as DRAM.
 ///
 /// The vector engine only moves bytes here (fetch -> collect -> commit, no
 /// contraction), so a healthy toolchain returns exactly `x` with its two
@@ -34,7 +34,7 @@ type Slice = m![1 # 256];
 /// the fetch offset must be an element index, not a byte offset. A byte-unit
 /// fetch offset would read element `16 / 2 = 8` for bf16 and return the wrong swap.
 #[device(chip = 1)]
-pub fn swap_halves(device: &mut Device, x: &HbmTensor<bf16, Chip, m![A, X]>) -> HbmTensor<bf16, Chip, m![A, X]> {
+pub fn swap_halves(device: &mut Device, x: &DramTensor<bf16, Chip, m![A, X]>) -> DramTensor<bf16, Chip, m![A, X]> {
     let x: DmTensor<bf16, Chip, Cluster, Slice, m![A, X]> = x.to_dm(&mut device.tdma);
 
     let fst_half = x.view().tile::<m![X], 16, m![A, X = 16 # 32]>(0);
@@ -60,5 +60,5 @@ pub fn swap_halves(device: &mut Device, x: &HbmTensor<bf16, Chip, m![A, X]>) -> 
         .commit_trim::<m![X = 16]>()
         .commit_view(swapped.view_mut().tile::<m![X], 16, m![A, X = 16 #{!} 32]>(0));
 
-    swapped.to_hbm(&mut device.tdma)
+    swapped.to_dram(&mut device.tdma)
 }

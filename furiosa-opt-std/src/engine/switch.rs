@@ -17,7 +17,7 @@ use crate::engine::CanApplySwitch;
 use crate::runtime::CurrentBackend;
 use crate::scalar::*;
 use crate::tensor::Tensor;
-use crate::tensor::tu::{Position, TuTensor};
+use crate::tensor::tu::{FixedPackets, PendingTagWrite, Position, TuTensor};
 
 /// After the switch engine.
 #[derive(Debug)]
@@ -50,7 +50,9 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
         Self {
             device,
             inner,
+            time_extent: FixedPackets,
             _position: PhantomData,
+            tag_write: PendingTagWrite::none(),
         }
     }
 }

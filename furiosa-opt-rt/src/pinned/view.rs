@@ -83,6 +83,21 @@ impl<'a> HostBufferSliceMut<'a> {
         })
     }
 
+    /// The bytes before `offset` and from it on, each keeping its place in the DMA-buf; an
+    /// `offset` past the end panics, as [`slice::split_at_mut`] does.
+    pub fn split_at(self, offset: usize) -> (Self, Self) {
+        assert!(offset <= self.len, "split at {offset} of {} host bytes", self.len);
+        let piece = |at: usize, len: usize| Self {
+            address: self.address + at,
+            len,
+            pinned: self
+                .pinned
+                .map(|backing| backing.piece(self.address, self.address + at)),
+            borrow: PhantomData,
+        };
+        (piece(0, offset), piece(offset, self.len - offset))
+    }
+
     /// The bytes the view covers.
     pub fn into_bytes(self) -> BytesMut<'a> {
         if let Some(backing) = self.pinned {

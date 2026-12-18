@@ -13,8 +13,8 @@ axes![HV = 32, Rep = 2];
 #[device(chip = 1)]
 pub fn fetch_slice_lift_reshaped_broadcast(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A, HV]>,
-) -> HbmTensor<bf16, Chip, m![A, H, V]> {
+    input: &DramTensor<bf16, Chip, m![A, HV]>,
+) -> DramTensor<bf16, Chip, m![A, H, V]> {
     let flat: DmTensor<bf16, Chip, Cluster, Slice, m![HV]> = input.to_dm::<Cluster, Slice, m![HV]>(&mut device.tdma);
 
     // SAFETY: `[HV]` and `[H, V]` enumerate the same elements in the same wire order.
@@ -29,15 +29,15 @@ pub fn fetch_slice_lift_reshaped_broadcast(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![A, H, V]>(&mut device.tdma)
+    result.to_dram::<m![A, H, V]>(&mut device.tdma)
 }
 
 /// Relabels a replicated `Rep` dimension as the broadcast filled by the lift.
 #[device(chip = 1)]
 pub fn fetch_slice_lift_reshaped_named_broadcast(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A, H, V]>,
-) -> HbmTensor<bf16, Chip, m![A, H, V]> {
+    input: &DramTensor<bf16, Chip, m![A, H, V]>,
+) -> DramTensor<bf16, Chip, m![A, H, V]> {
     let replicated: DmTensor<bf16, Chip, Cluster, m![A, Rep], m![H, V]> =
         input.to_dm::<Cluster, m![A, Rep], m![H, V]>(&mut device.tdma);
 
@@ -53,15 +53,15 @@ pub fn fetch_slice_lift_reshaped_named_broadcast(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![A, H, V]>(&mut device.tdma)
+    result.to_dram::<m![A, H, V]>(&mut device.tdma)
 }
 
 /// Demonstrates the backend mismatch caused by relabelling live `G` data as a broadcast.
 #[device(chip = 1)]
 pub fn fetch_slice_lift_reshaped_without_broadcast(
     device: &mut Device,
-    input: &HbmTensor<bf16, Chip, m![A, G, H, V]>,
-) -> HbmTensor<bf16, Chip, m![A, H, V]> {
+    input: &DramTensor<bf16, Chip, m![A, G, H, V]>,
+) -> DramTensor<bf16, Chip, m![A, H, V]> {
     let live: DmTensor<bf16, Chip, Cluster, m![A, G], m![H, V]> =
         input.to_dm::<Cluster, m![A, G], m![H, V]>(&mut device.tdma);
 
@@ -78,5 +78,5 @@ pub fn fetch_slice_lift_reshaped_without_broadcast(
         .commit_trim::<m![V]>()
         .commit();
 
-    result.to_hbm::<m![A, H, V]>(&mut device.tdma)
+    result.to_dram::<m![A, H, V]>(&mut device.tdma)
 }

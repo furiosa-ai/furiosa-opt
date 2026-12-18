@@ -28,7 +28,7 @@ use crate::engine::{CanApplyFetchCast, CanApplyFetchMask, CanApplyFetchTableLook
 use crate::runtime::CurrentBackend;
 use crate::scalar::*;
 use crate::tensor::Tensor;
-use crate::tensor::tu::{Position, TuTensor};
+use crate::tensor::tu::{FixedPackets, PendingTagWrite, Position, TuTensor};
 
 /// Compiler-derived configuration for the Fetch Adapter's masking stage.
 ///
@@ -88,7 +88,9 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
         Self {
             device,
             inner,
+            time_extent: FixedPackets,
             _position: PhantomData,
+            tag_write: PendingTagWrite::none(),
         }
     }
 }
@@ -118,7 +120,9 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
         Self {
             device,
             inner,
+            time_extent: FixedPackets,
             _position: PhantomData,
+            tag_write: PendingTagWrite::none(),
         }
     }
 }
@@ -148,7 +152,9 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
         Self {
             device,
             inner,
+            time_extent: FixedPackets,
             _position: PhantomData,
+            tag_write: PendingTagWrite::none(),
         }
     }
 }
@@ -195,8 +201,8 @@ impl<
     /// Runs the Fetch Adapter's table-lookup stage (main context only).
     ///
     /// Each input value indexes a decode table selected by the `TableLookupCast` impl,
-    /// not by a runtime argument: `f4e2m1` decodes to either 8-bit float through the
-    /// paired 4b->8b table (the NVFP4 / MXFP4 weight path), and either 8-bit float
+    /// not by a runtime argument: `f4e2m1` decodes to either 8-bit float or `bf16` through
+    /// the paired table (the NVFP4 / MXFP4 weight path), and either 8-bit float
     /// decodes to `bf16` through the non-paired table. Chain a
     /// [`fetch_cast`](Self::fetch_cast) to widen a paired decode to `f32`; the
     /// per-block scale is applied downstream in the Vector or Contraction Engine.
@@ -212,7 +218,7 @@ impl<
     where
         D: TableLookupCast<OutD>,
     {
-        FetchTableLookupTensor::new(self.device, self.inner.map(|v| v.lookup()))
+        FetchTableLookupTensor::new(self.device, self.inner.map(D::lookup))
     }
 }
 // ANCHOR_END: fetch_table_lookup_impl
@@ -240,7 +246,7 @@ impl<
     where
         D: FetchCast<OutD>,
     {
-        FetchCastTensor::new(self.device, self.inner.map(|v| v.cast()))
+        FetchCastTensor::new(self.device, self.inner.map(D::cast))
     }
 }
 // ANCHOR_END: fetch_cast_impl
@@ -272,7 +278,9 @@ impl<'l, const T: Tu, D: Scalar, Chip: M, Cluster: M, Slice: M, Time: M, Packet:
         Self {
             device,
             inner,
+            time_extent: FixedPackets,
             _position: PhantomData,
+            tag_write: PendingTagWrite::none(),
         }
     }
 }
@@ -361,7 +369,7 @@ mod tests {
         }
     }
 
-    /// Same decode at tensor granularity (the primitive body `input.map(|v| v.lookup())`),
+    /// Same decode at tensor granularity (the primitive body `input.map(D::lookup)`),
     /// bit-compared so the `-0.0` code is pinned here too.
     #[test]
     fn table_lookup_tensor_map_matches_spec() {
